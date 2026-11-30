@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments / uv
+.venv/
+.uv/
+
+# Testing / coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Project data directories — contents are gitignored, structure is kept via .gitkeep
+/data/*
+!/data/.gitkeep
+!/data/README.md
+/experiments/*
+!/experiments/.gitkeep
+!/experiments/README.md
+
+# Docker
+*.pid

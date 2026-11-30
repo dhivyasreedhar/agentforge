@@ -1,0 +1,56 @@
+# Infra services (postgres/qdrant/redis) are genuinely optional in Phase 0 — nothing
+# in the codebase queries them yet (see docs/ROADMAP.md). They sit behind the
+# "infra" profile so a bare `docker compose up` starts nothing; run
+# `docker compose --profile infra up -d` (or `make compose-up`) to start them when a
+# later phase actually needs them.
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: local
+      LOG_LEVEL: INFO
+    env_file:
+      - path: .env
+        required: false
+
+  postgres:
+    image: postgres:16.4-alpine
+    profiles: ["infra"]
+    environment:
+      POSTGRES_USER: agentforge
+      POSTGRES_PASSWORD: agentforge
+      POSTGRES_DB: agentforge
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentforge"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  qdrant:
+    image: qdrant/qdrant:v1.11.0
+    profiles: ["infra"]
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+
+  redis:
+    image: redis:7.4-alpine
+    profiles: ["infra"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  postgres-data:
+  qdrant-data:

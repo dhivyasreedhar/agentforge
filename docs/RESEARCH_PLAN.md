@@ -1,0 +1,97 @@
+# Research Plan: Adaptive Budget-Aware Agent Execution
+
+Status: **design only**. This document fixes the experimental design *before* Phase 9
+exists, specifically so that when Phase 9 runs, we're executing a plan laid down in
+advance rather than retrofitting a story onto whatever numbers come out. No number in
+this document is a result — every number-shaped thing here is a placeholder for "to be
+measured," explicitly marked as such.
+
+## Problem statement
+
+Running an autonomous investigation agent against a fixed, uniform budget per step
+(always the expensive model, always deep retrieval, regardless of how hard or easy a given
+step actually is) is the default and the simplest thing to build — it's exactly what
+Phases 1–8 do. It is very likely wasteful: trivial steps (e.g. "read this one config file")
+don't need the expensive model or deep retrieval; hard steps (e.g. correlating a trace
+anomaly with a metric regression across services) might need more than a uniform budget
+gives them. **Adaptive budget-aware execution** is the hypothesis that allocating budget
+per-step based on estimated step difficulty/value, and reallocating as the investigation
+progresses, improves the accuracy-cost-latency tradeoff versus fixed allocation.
+
+## Hypothesis
+
+H1: For incident-investigation tasks of the kind in the Phase 8 golden-scenario set, an
+adaptive budget controller achieves higher accuracy-per-dollar and/or accuracy-per-second
+than any single fixed-budget baseline, at equal or lower total budget.
+
+This is stated as a hypothesis to be tested, not a claim. Phase 9 may falsify it; a
+falsified H1 is a reportable, valid result, not a failed phase.
+
+## Independent variables
+
+- **Budget policy**: fixed-cheap / fixed-expensive / fixed-even-split (baselines, defined
+  below) vs. adaptive (the `BudgetController` implementation under test).
+- **Model tier routing**: which model (from Phase 6's gateway) a step uses, as decided by
+  the active budget policy.
+- **Retrieval depth**: `k` (number of chunks) and whether reranking/multi-hop is used for
+  a given retrieval step, as decided by the active budget policy.
+- **Total budget**: held constant across conditions within one comparison (same total
+  tokens/$/time ceiling), so differences are attributable to allocation strategy, not to
+  one condition simply getting more budget.
+
+## Dependent variables (what gets measured)
+
+- **Accuracy**: does the run's final report identify the ground-truth root cause recorded
+  in the golden scenario? Scored by the `EvaluationMetric` implementations from Phase 8 —
+  the exact scoring rubric (exact match on affected service + causal factor, or a graded
+  rubric) is decided when Phase 8 is actually planned, not asserted here.
+- **Cost**: total `CostEstimate.amount_usd` summed from the Model Gateway's real per-call
+  responses (`ARCHITECTURE.md` Section 2) — never estimated or modeled, always the sum of
+  actually-recorded spend for that run.
+- **Latency**: wall-clock time from run creation to `done`/`budget_exhausted`/`failed`,
+  read from `run_events` timestamps.
+
+## Baselines
+
+1. **Fixed-cheap**: every step always uses the cheapest available model tier and the
+   shallowest retrieval depth, regardless of step content.
+2. **Fixed-expensive**: every step always uses the most capable available model tier and
+   the deepest retrieval depth.
+3. **Fixed-even-split**: the total run budget is divided evenly across the plan's nodes
+   at plan time (no reallocation as the run progresses), with model tier/retrieval depth
+   chosen to fit each node's even share.
+
+The adaptive controller is compared against all three, not just the most favorable one.
+
+## Evaluation set
+
+Golden scenarios are manufactured via the OTel Demo's feature-flag fault-injection tool
+(`ARCHITECTURE.md` Section 8, eval-mode-only), using the demo's built-in fault flags (the
+exact set of flags the demo ships, and which of them we use, is confirmed against the
+demo's actual feature-flag service when Phase 1 stands it up — not enumerated here from
+memory, to avoid asserting specifics about the demo that haven't been verified; see
+`DATA_SOURCES.md`). Each golden scenario records: the injected fault, the expected root
+cause, and the expected affected service(s), as ground truth for scoring. The evaluation
+set's size and composition (how many scenarios, how many repetitions per scenario to
+control for model-call variance) is decided at Phase 8 planning time, when we know what's
+actually practical to run repeatedly against real models without unbounded cost — not
+fixed here as an arbitrary number.
+
+## Honesty commitments
+
+These are binding on how Phase 9 (and Phase 8's harness in general) gets reported:
+
+1. **No benchmark numbers exist until Phase 9 actually runs.** Nothing in this repository
+   states a specific accuracy/cost/latency figure for AgentForge before that run happens.
+2. **Every reported number traces to a logged run.** A number in a results writeup must be
+   reconstructable from `run_events`/evaluation records in Postgres — never typed in from
+   memory or estimation.
+3. **Negative and null results are reported as such.** If H1 is falsified, or the
+   adaptive controller performs worse than a baseline on some or all metrics, that is
+   reported plainly, not reframed.
+4. **Variance is reported, not hidden.** Given LLM call non-determinism, single-run
+   comparisons are not treated as conclusive; repetitions and their spread are reported
+   alongside any mean/aggregate.
+5. **Scope of claims matches scope of evidence.** A result on the Phase 8 golden-scenario
+   set (grounded in OTel Demo incidents) is reported as exactly that — not generalized to
+   "agents" or "incident investigation" broadly.

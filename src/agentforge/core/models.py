@@ -1,0 +1,183 @@
+"""Shared value objects. Pydantic models, matching docs/ARCHITECTURE.md Section 2.
+
+These are the only concrete classes in `core` beyond exceptions — everything else in
+`core` is a `Protocol` (see protocols.py). Fields mirror the architecture doc; nothing
+here is used by a real subsystem yet (that starts Phase 1), but the shape is fixed now
+because the Model Gateway's cost/token/latency contract is needed by every later phase,
+including the Phase 9 research contribution.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, NonNegativeFloat, NonNegativeInt
+
+
+class TokenUsage(BaseModel):
+    """Token counts for a single model call."""
+
+    prompt_tokens: NonNegativeInt
+    completion_tokens: NonNegativeInt
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+class CostEstimate(BaseModel):
+    """The cost of a single model call, in USD."""
+
+    amount_usd: Decimal = Field(ge=0)
+    model_id: str
+
+
+class Budget(BaseModel):
+    """A run's resource budget and what has been spent against it so far."""
+
+    total_tokens: NonNegativeInt
+    total_usd: Decimal = Field(ge=0)
+    total_seconds: NonNegativeFloat
+    spent_tokens: NonNegativeInt = 0
+    spent_usd: Decimal = Field(default=Decimal(0), ge=0)
+    spent_seconds: NonNegativeFloat = 0.0
+
+    @property
+    def remaining_tokens(self) -> int:
+        return self.total_tokens - self.spent_tokens
+
+    @property
+    def remaining_usd(self) -> Decimal:
+        return self.total_usd - self.spent_usd
+
+    @property
+    def remaining_seconds(self) -> float:
+        return self.total_seconds - self.spent_seconds
+
+    @property
+    def is_exhausted(self) -> bool:
+        return (
+            self.spent_tokens >= self.total_tokens
+            or self.spent_usd >= self.total_usd
+            or self.spent_seconds >= self.total_seconds
+        )
+
+
+class RetrievedChunk(BaseModel):
+    """A single chunk returned by retrieval, with whichever scores applied to it."""
+
+    chunk_id: str
+    source: str
+    text: str
+    dense_score: float | None = None
+    lexical_score: float | None = None
+    rerank_score: float | None = None
+
+
+class ToolResult(BaseModel):
+    """The outcome of a single tool call."""
+
+    tool_name: str
+    ok: bool
+    output: dict[str, Any] = Field(default_factory=dict)
+    error: str | None = None
+
+
+PlanNodeStatus = Literal["pending", "running", "done", "failed", "skipped"]
+
+
+class PlanNode(BaseModel):
+    """A single node in an investigation's plan DAG."""
+
+    node_id: str
+    goal: str
+    depends_on: list[str] = Field(default_factory=list)
+    status: PlanNodeStatus = "pending"
+
+
+class Plan(BaseModel):
+    """An investigation plan: a DAG of PlanNodes, edges given by depends_on."""
+
+    nodes: list[PlanNode] = Field(default_factory=list)
+
+
+RunStatus = Literal["running", "done", "failed", "budget_exhausted"]
+
+
+class InvestigationRun(BaseModel):
+    """The aggregate root for a single incident investigation. See
+    docs/ARCHITECTURE.md Section 6 for the checkpointing strategy this is persisted
+    under, once an orchestration subsystem exists to persist it (Phase 1+).
+    """
+
+    run_id: str
+    status: RunStatus = "running"
+    plan: Plan
+    budget: Budget
+    created_at: datetime
+
+
+class CompletionMessage(BaseModel):
+    """A single message in a model call's prompt."""
+
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str
+
+
+class CompletionRequest(BaseModel):
+    """A request to a ModelProvider."""
+
+    messages: list[CompletionMessage]
+    model_id: str
+    max_tokens: NonNegativeInt | None = None
+
+
+class CompletionResponse(BaseModel):
+    """A ModelProvider's response. Usage, cost, and latency are required on every
+    response, not optional — see protocols.py's ModelProvider docstring for why.
+    """
+
+    text: str
+    usage: TokenUsage
+    cost: CostEstimate
+    latency_seconds: NonNegativeFloat
+
+
+class SemanticFact(BaseModel):
+    """A distilled, long-lived fact written to semantic memory."""
+
+    fact_id: str
+    text: str
+    source: str
+    created_at: datetime
+
+
+class StepBudget(BaseModel):
+    """What a BudgetController allocates to a single plan node."""
+
+    model_tier: str
+    retrieval_k: NonNegativeInt
+    use_rerank: bool
+    use_multi_hop: bool
+    max_tokens: NonNegativeInt
+
+
+class GoldenScenario(BaseModel):
+    """A ground-truth evaluation scenario, manufactured via fault injection.
+    See docs/RESEARCH_PLAN.md and docs/DATA_SOURCES.md.
+    """
+
+    scenario_id: str
+    injected_fault: str
+    expected_service: str
+    expected_root_cause: str
+
+
+class MetricResult(BaseModel):
+    """The score an EvaluationMetric assigns to a run against a GoldenScenario."""
+
+    metric_name: str
+    value: float
+    passed: bool | None = None
