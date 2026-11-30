@@ -91,3 +91,14 @@ class ConnectorNotFoundError(ConnectorError):
 
 class DocumentParsingError(IngestionError):
     """A fetched item could not be parsed into a Document."""
+
+
+class ChunkingError(AgentForgeError):
+    """Base class for chunking-subsystem failures. Deliberately small — chunking
+    is deterministic local processing of already-ingested content, with none of
+    ingestion's network-shaped failure modes (no retries, no rate limits).
+    """
+
+
+class UnsupportedDocumentTypeError(ChunkingError):
+    """No configured chunker (including fallbacks) can handle this document."""

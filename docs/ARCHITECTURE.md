@@ -182,7 +182,7 @@ class ModelProvider(Protocol):
     async def complete(self, request: CompletionRequest) -> CompletionResponse: ...
 
     # CompletionResponse carries TokenUsage + CostEstimate + latency on every call —
-    # non-negotiable from day one, because the Budget Controller and the Phase 10
+    # non-negotiable from day one, because the Budget Controller and the Phase 11
     # research contribution both depend on this data existing for *every* call,
     # not bolted on retroactively.
 
@@ -267,7 +267,7 @@ agentforge/
 ├── docs/
 ├── configs/                # non-Python config data (prompt templates, eval scenarios) — empty until needed
 ├── data/                   # local data (ingestion fixtures, golden scenarios) — gitignored contents
-├── experiments/            # Phase 10 research experiment scripts/outputs — gitignored contents
+├── experiments/            # Phase 11 research experiment scripts/outputs — gitignored contents
 └── scripts/                # one-off developer utility scripts
 ```
 
@@ -285,7 +285,7 @@ requires touching the orchestration logic in `agents`.
 | **PostgreSQL** | System of record: `InvestigationRun`/DAG state, append-only `run_events` + `run_state` snapshot (Section 6), episodic memory transcript, model/tool call ledger (cost+latency+tokens — the data the research contribution measures against), evaluation results, ingestion lineage, lexical half of hybrid search via `tsvector` | Transactional integrity for run state is non-negotiable (a crashed run must resume consistently); a mature async driver (`asyncpg`) exists; `tsvector` gives "good enough" lexical search without adding Elasticsearch/OpenSearch as a second search system to operate |
 | **Qdrant** | Dense vector store: ingested chunk embeddings (source/docs/logs/traces) + semantic-memory facts | Needs payload-based filtering (e.g. "only chunks from cartservice") and hybrid dense+filter search at once; `pgvector` could do this at small scale, but the user specified Qdrant and it buys native support for this without Postgres extension management — revisit only if operational cost of running a second DB outweighs that benefit |
 | **Redis** | Ephemeral only: in-flight run scratchpad, per-resource (model/tool) concurrency and rate limiting via semaphores backed by Redis counters, pub/sub fan-out for live observability streaming to connected clients, short-TTL retrieval-query cache | Sub-millisecond access for hot ephemeral state; natural pub/sub primitive for SSE/WebSocket fan-out; keeping this data out of Postgres avoids write amplification on the system of record for data nobody needs after the run ends |
-| **Object storage (deferred)** | Raw ingested document/log blobs too large to duplicate into Postgres/Qdrant payloads | Not built in early phases — flagging it now so "we'll just put it in Postgres" doesn't become an unexamined default once ingestion volume grows; revisit in or after Phase 4 |
+| **Object storage (deferred)** | Raw ingested document/log blobs too large to duplicate into Postgres/Qdrant payloads | Not built in early phases — flagging it now so "we'll just put it in Postgres" doesn't become an unexamined default once ingestion volume grows; revisit in or after Phase 5 |
 
 ## 5. Asynchronous execution architecture
 
@@ -301,7 +301,7 @@ requires touching the orchestration logic in `agents`.
   for that step — runs via `loop.run_in_executor` against a process pool, not inline on the
   event loop. **Tradeoff**: hosted embedding/rerank APIs trade a per-call cost and network
   latency for zero local infra; a local model trades that away for GPU/CPU provisioning and
-  operational complexity. This decision is deferred to Phase 4, made with real documents
+  operational complexity. This decision is deferred to Phase 5, made with real documents
   rather than guessed now.
 - Long-running investigations run as background tasks. For the solo-engineer, low-
   concurrency stage this is FastAPI's `BackgroundTasks`; a real task queue (`arq` on Redis,
@@ -345,7 +345,7 @@ listed because "have an exception hierarchy" is not the same as "have a recovery
 | Error | Recovery |
 |---|---|
 | `ModelProviderError` (transient: rate limit) | Retry with bounded exponential backoff + jitter, then mark node `failed` |
-| `ModelProviderError.ContextLengthExceededError` | Not retried as-is — surfaced to context-management logic (Phase 6) to trim/summarize and retry once; if still too long, node fails |
+| `ModelProviderError.ContextLengthExceededError` | Not retried as-is — surfaced to context-management logic (Phase 7) to trim/summarize and retry once; if still too long, node fails |
 | `ToolExecutionError` (incl. timeout) | Retry with bounded backoff; after exhausting attempts, mark node `failed` and let the Planner decide whether to replan around the missing evidence |
 | `RetrievalError` | Retry once; on repeated failure, proceed with whatever evidence is already available rather than blocking the whole run, and flag the gap in the final report |
 | `PlanningError` | Not retried blindly — surfaced to the Orchestrator, which halts the run rather than guessing what to do next |

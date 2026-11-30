@@ -233,3 +233,60 @@ class Document(BaseModel):
     metadata: DocumentMetadata
     content: str
     byte_size: NonNegativeInt
+
+
+ChunkingStrategy = Literal[
+    "fixed_token",
+    "recursive",
+    "heading_aware",
+    "ast_code",
+    "heuristic_code",
+    "parent_child",
+]
+
+
+class ChunkMetadata(BaseModel):
+    """Everything about where a Chunk came from and how it relates to its parent
+    document and (for hierarchical strategies) its parent chunk. Mirrors
+    `DocumentMetadata`'s shape deliberately.
+    """
+
+    parent_document_id: str
+    source_location: str
+    """The parent document's source URI/path plus a locator within it — a line
+    range (`#L12-L34`) or a heading anchor — so a chunk's origin is always
+    traceable back to an exact spot, not just "somewhere in this document."
+    """
+    source_revision: str | None = None
+    """Copied from the parent document's `DocumentMetadata.source_revision`."""
+    heading_context: list[str] = Field(default_factory=list)
+    """A breadcrumb: markdown/HTML heading titles leading to this chunk's
+    section, or a code symbol's qualified name (e.g. `["CartService", "add_item"]`)
+    for AST/heuristic code chunking. Empty for strategies with no natural
+    structural context (e.g. plain fixed-token chunking of a log file).
+    """
+    token_count: NonNegativeInt
+    chunk_index: NonNegativeInt
+    """Position of this chunk within its parent document, under the strategy
+    that produced it (chunk indices are not comparable across strategies).
+    """
+    content_hash: str
+    parent_chunk_id: str | None = None
+    """Set only by hierarchical strategies (`parent_child`) for child chunks;
+    None for every top-level/non-hierarchical chunk. This *is* the parent-child
+    relationship — a chunk's children are found by grouping on this field, no
+    separate child-id list is maintained.
+    """
+    strategy: ChunkingStrategy
+    document_type: DocumentType
+
+
+class Chunk(BaseModel):
+    """A single retrieval-sized unit of content produced from a `Document`."""
+
+    chunk_id: str
+    """Deterministic: derived from (parent_document_id, strategy, chunk_index) —
+    stable across re-runs of the same strategy against unchanged content.
+    """
+    metadata: ChunkMetadata
+    content: str

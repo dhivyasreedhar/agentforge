@@ -10,11 +10,13 @@ Each phase lists its infra additions explicitly — infra is introduced only in 
 that actually uses it, never ahead of need.
 
 **Reordering note**: the original roadmap put ingestion at (old) Phase 3, after a
-demo-specific agent loop. The user's Phase 1 request reordered this — a general,
-source-agnostic ingestion pipeline now comes first, split into its own phase from
-embeddings/hybrid-retrieval (now Phase 4). Phases 2–10 below are the original Phases
-1–9, renumbered; their scope is otherwise unchanged. See `docs/progress-log.md`'s Phase 1
-entry for the full reasoning.
+demo-specific agent loop; Phase 1 moved it to the front, splitting ingestion from
+embeddings/hybrid-retrieval. This phase splits further: document processing & chunking
+is now its own Phase 4, since it's a real subsystem in its own right (five chunking
+strategies, not a one-line step inside "embeddings"), and "Embeddings & hybrid RAG"
+(now Phase 5) will consume this phase's chunk output rather than re-chunking. Phases
+6–11 below are the prior Phases 5–10, renumbered; their scope is otherwise unchanged.
+See `docs/progress-log.md`'s Phase 4 entry for the full reasoning.
 
 | # | Phase | Status |
 |---|---|---|
@@ -22,13 +24,14 @@ entry for the full reasoning.
 | 1 | Data ingestion pipeline | **Done** |
 | 2 | OTel Demo environment + minimal tool-using agent | Not started |
 | 3 | Multi-step reasoning + universal tool registry | Not started |
-| 4 | Embeddings & hybrid RAG | Not started |
-| 5 | DAG planning & dynamic replanning | Not started |
-| 6 | Persistent memory & context management | Not started |
-| 7 | Multi-model gateway | Not started |
-| 8 | Observability | Not started |
-| 9 | Evaluation harness | Not started |
-| 10 | Adaptive budget-aware execution (research contribution) | Not started |
+| 4 | Document processing & chunking | **Done** |
+| 5 | Embeddings & hybrid RAG | Not started |
+| 6 | DAG planning & dynamic replanning | Not started |
+| 7 | Persistent memory & context management | Not started |
+| 8 | Multi-model gateway | Not started |
+| 9 | Observability | Not started |
+| 10 | Evaluation harness | Not started |
+| 11 | Adaptive budget-aware execution (research contribution) | Not started |
 
 ---
 
@@ -55,7 +58,7 @@ parsers (markdown, HTML, source code, structured log/tabular), normalized
 incremental sync (connector-native change tokens with a content-hash fallback),
 per-source manifests/checkpoints/reports, retry with backoff, GitHub-rate-limit-aware
 handling, and `agentforge ingest {list-sources,run,stats}` CLI commands. No embeddings,
-no retrieval, no agent reasoning — explicitly out of scope, deferred to Phase 4.
+no retrieval, no agent reasoning — explicitly out of scope, deferred to later phases.
 
 **Sources** (verified for license/size/structure before any download — see
 `docs/DATA_SOURCES.md`): `open-telemetry/opentelemetry.io`, `open-telemetry/opentelemetry-demo`,
@@ -117,20 +120,60 @@ registry supports registering a new tool without touching the orchestration loop
 
 **Infra introduced**: Redis.
 
-### Phase 4 — Embeddings & hybrid RAG
+### Phase 4 — Document processing & chunking
 
-**Scope**: Build on Phase 1's ingested `Document`s (not re-ingesting from scratch):
-embed them into Qdrant, index the lexical half into Postgres `tsvector`, build hybrid
-retrieval (dense + lexical + reranker), plus multi-hop query decomposition for questions
-that need more than one retrieval round.
+**Scope**: Document-type-aware processing and chunking of Phase 1's ingested
+`Document`s (markdown, HTML, technical docs, Python source, other source code,
+structured logs) into retrieval-sized `Chunk`/`ChunkMetadata` records. Five chunking
+strategies, each a real implementation, not a stub: fixed-token (baseline), recursive
+structure-aware (cascading separators, protects fenced code blocks as atomic units),
+heading-aware (markdown/HTML, heading breadcrumbs), AST-aware (Python, via stdlib
+`ast`) with a labeled heuristic fallback for every other language, and parent-child
+hierarchical (markdown/HTML sections and Python classes as parents, recursively-split
+children). Configurable chunk size/overlap/min/max tokens, content filtering, and
+cross-document deduplication. `chunks.jsonl` + a `ChunkingReport` per `(source,
+strategy)`. `agentforge chunks {list-strategies,run,analyze}` CLI commands — `analyze`
+is the token-length-distribution/duplicate-rate/throughput/storage analysis report.
+No embeddings, no vector store, no agent reasoning — deferred to Phase 5.
 
-**Exit criteria**: the Phase 1 document set is embedded and retrievable; a retrieval test
+**Exit criteria — met, with real numbers**:
+- All 5 strategies ran via `--compare` against the five real Phase 1 sources with
+  **zero new network calls** (chunking reads already-ingested `documents.jsonl`):
+  **21 `(source, strategy)` runs, 3,248 total chunks, ~5.0MB on disk, zero errors.**
+- Incremental sync N/A by design (chunking has none — see `docs/CHUNKING_ANALYSIS.md`
+  for why); re-running a strategy was verified to produce byte-identical `chunks.jsonl`
+  output.
+- 189 unit tests total (up from 116 after Phase 1): per-strategy tests covering empty
+  documents, oversized single "words" forcing the hard-split fallback, a malformed
+  Python snippet falling back from AST to recursive splitting without crashing, real
+  Ruby/Go code exercising the heuristic boundary-finder, cross-document deduplication,
+  and an end-to-end no-network test against a hand-written fixture corpus
+  (`tests/fixtures/sample_corpus/`) covering every document type.
+- `ruff check`/`format --check` and `mypy --strict` clean.
+- Real, observed differences documented in `docs/CHUNKING_ANALYSIS.md`: heading-aware
+  chunking produces ~2–2.5x more chunks at lower total token mass than fixed-token;
+  parent-child's token mass runs 30–100% higher than heading-aware's, by design
+  (parents and children both store content); `ASTChunker` never ran against real
+  content this phase (no Python in the real corpus) and is honestly flagged as such.
+
+**Infra introduced**: none (chunk storage is local JSONL, same convention as
+`documents.jsonl`; the `cl100k_base` tokenizer vocabulary is vendored locally —
+~1.6MB, committed — specifically so token counting never needs network access).
+
+### Phase 5 — Embeddings & hybrid RAG
+
+**Scope**: Build on Phase 4's chunks (not re-chunking from scratch): embed them into
+Qdrant, index the lexical half into Postgres `tsvector`, build hybrid retrieval (dense +
+lexical + reranker), plus multi-hop query decomposition for questions that need more
+than one retrieval round.
+
+**Exit criteria**: the Phase 4 chunk set is embedded and retrievable; a retrieval test
 demonstrates hybrid (dense+lexical) results outperforming either alone on a small
 hand-labeled query set (reported honestly — including if it doesn't).
 
 **Infra introduced**: Qdrant.
 
-### Phase 5 — DAG planning & dynamic replanning
+### Phase 6 — DAG planning & dynamic replanning
 
 **Scope**: Replace the fixed step sequence with a real `Planner` that builds a DAG from a
 goal and revises it when new evidence changes the picture (`replan`). Orchestration
@@ -144,7 +187,7 @@ budget on any node.
 
 **Infra introduced**: none new (uses Postgres from Phase 2).
 
-### Phase 6 — Persistent memory & context management
+### Phase 7 — Persistent memory & context management
 
 **Scope**: Episodic memory (already partially present since Phase 2's persistence) and
 semantic memory (distilled facts, written to Qdrant + Postgres) as first-class, queryable
@@ -159,7 +202,7 @@ visible in the event log (not silent).
 
 **Infra introduced**: none new.
 
-### Phase 7 — Multi-model gateway
+### Phase 8 — Multi-model gateway
 
 **Scope**: A second `ModelProvider` implementation — an open-weight model (hosted or
 local, decided when this phase is actually planned, not guessed now) — plus routing and
@@ -173,7 +216,7 @@ the other without the run failing outright.
 **Infra introduced**: none new (provider-dependent — a local open-weight model might add
 a GPU-serving dependency, decided at plan time for this phase).
 
-### Phase 8 — Observability
+### Phase 9 — Observability
 
 **Scope**: Real-time streaming of the structured events already being written to
 `run_events` (Phase 2+), fanned out via Redis pub/sub to SSE/WebSocket API clients. A
@@ -186,7 +229,7 @@ shown live.
 
 **Infra introduced**: none new (Redis pub/sub, using the Redis from Phase 3).
 
-### Phase 9 — Evaluation harness
+### Phase 10 — Evaluation harness
 
 **Scope**: Golden incident scenarios manufactured via the OTel Demo's feature-flag fault
 injection (the eval-mode-only tool from `ARCHITECTURE.md` Section 8), each with a recorded
@@ -200,15 +243,15 @@ actually runs it.
 
 **Infra introduced**: none new.
 
-### Phase 10 — Adaptive budget-aware execution (research contribution)
+### Phase 11 — Adaptive budget-aware execution (research contribution)
 
 **Scope**: The `BudgetController` interface (declared since Phase 0, unimplemented until
 now) gets a real implementation that allocates/reallocates token/$/time budget across
 plan nodes based on estimated node value and remaining budget, choosing model tier
-(Phase 7's gateway) and retrieval depth (Phase 4's hybrid retrieval) accordingly. Full
+(Phase 8's gateway) and retrieval depth (Phase 5's hybrid retrieval) accordingly. Full
 experimental design in `RESEARCH_PLAN.md`.
 
-**Exit criteria**: an empirical comparison, using Phase 9's harness, of adaptive budget
+**Exit criteria**: an empirical comparison, using Phase 10's harness, of adaptive budget
 allocation against the fixed-budget baselines defined in `RESEARCH_PLAN.md`, on accuracy-
 per-dollar and accuracy-per-second — reported as whatever the numbers actually say,
 including a null or negative result if that's what happens.

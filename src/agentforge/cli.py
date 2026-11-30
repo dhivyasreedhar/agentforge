@@ -1,5 +1,7 @@
-"""Minimal CLI entry point: `agentforge version`, `agentforge healthcheck`, and
-`agentforge ingest {list-sources,run,stats}` for the Phase 1 ingestion pipeline.
+"""Minimal CLI entry point: `agentforge version`, `agentforge healthcheck`,
+`agentforge ingest {list-sources,run,stats}` for the Phase 1 ingestion pipeline,
+and `agentforge chunks {list-strategies,run,analyze}` for the Phase 4 chunking
+subsystem.
 """
 
 from __future__ import annotations
@@ -14,6 +16,9 @@ from agentforge import __version__
 from agentforge.core.config import Settings, get_settings
 from agentforge.core.health import timed_check_health
 from agentforge.core.logging import configure_logging
+from agentforge.ingestion.chunking.analysis import analyze_run, discover_runs
+from agentforge.ingestion.chunking.pipeline import ChunkingPipeline
+from agentforge.ingestion.chunking.registry import ALL_STRATEGY_NAMES
 from agentforge.ingestion.config import IngestionConfig, SourceConfig, load_ingestion_config
 from agentforge.ingestion.manifest import IngestionManifest
 from agentforge.ingestion.pipeline import IngestionPipeline
@@ -105,6 +110,35 @@ def _cmd_ingest_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_chunks_list_strategies(_args: argparse.Namespace) -> int:
+    print(json.dumps(list(ALL_STRATEGY_NAMES), indent=2))
+    return 0
+
+
+def _cmd_chunks_run(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    configure_logging(settings)
+    pipeline = ChunkingPipeline(args.source, settings=settings)
+
+    if args.compare:
+        reports = pipeline.run_compare()
+    elif args.strategy:
+        reports = {args.strategy: pipeline.run(strategy=args.strategy)}
+    else:
+        reports = pipeline.run_default()
+
+    print(json.dumps({s: r.model_dump(mode="json") for s, r in reports.items()}, indent=2))
+    return 1 if any(r.errors for r in reports.values()) else 0
+
+
+def _cmd_chunks_analyze(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    runs = discover_runs(settings, source_name=args.source)
+    results = [analyze_run(source, strategy, settings=settings) for source, strategy in runs]
+    print(json.dumps(results, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agentforge", description="AgentForge CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -146,6 +180,36 @@ def build_parser() -> argparse.ArgumentParser:
         "--config", default=str(DEFAULT_INGESTION_CONFIG), help="path to the ingestion config YAML"
     )
     stats_parser.set_defaults(func=_cmd_ingest_stats)
+
+    chunks_parser = subparsers.add_parser("chunks", help="document chunking subsystem (Phase 4)")
+    chunks_subparsers = chunks_parser.add_subparsers(dest="chunks_command", required=True)
+
+    list_strategies_parser = chunks_subparsers.add_parser(
+        "list-strategies", help="list every chunking strategy"
+    )
+    list_strategies_parser.set_defaults(func=_cmd_chunks_list_strategies)
+
+    chunks_run_parser = chunks_subparsers.add_parser(
+        "run", help="chunk one ingested source's documents"
+    )
+    chunks_run_parser.add_argument("source", help="source name (must already be ingested)")
+    chunks_run_parser.add_argument(
+        "--strategy", choices=ALL_STRATEGY_NAMES, default=None, help="run exactly one strategy"
+    )
+    chunks_run_parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="run every strategy applicable to each document, for comparison",
+    )
+    chunks_run_parser.set_defaults(func=_cmd_chunks_run)
+
+    chunks_analyze_parser = chunks_subparsers.add_parser(
+        "analyze", help="report stats over existing chunk runs"
+    )
+    chunks_analyze_parser.add_argument(
+        "source", nargs="?", default=None, help="limit to one source; omit for every source found"
+    )
+    chunks_analyze_parser.set_defaults(func=_cmd_chunks_analyze)
 
     return parser
 

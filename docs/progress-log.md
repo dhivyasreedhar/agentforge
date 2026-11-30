@@ -169,3 +169,85 @@ necessary but not sufficient evidence of correctness — the actual content was 
 - No GitHub token was used for this session's real runs; all requests stayed well under
   the unauthenticated 60/hour limit (confirmed by the request counts in the table above).
   `GITHUB_TOKEN` support exists and is documented but unexercised this session.
+
+## 2026-11-30 — Phase 4: Document processing & chunking
+
+**Roadmap insertion**: document processing & chunking is now its own Phase 4 (it's a
+real subsystem — five chunking strategies — not a line item inside "embeddings").
+"Embeddings & hybrid RAG" moves to Phase 5 and will consume this phase's chunks rather
+than re-chunking; old Phases 5–10 became 6–11. `docs/ROADMAP.md` rewritten;
+`docs/ARCHITECTURE.md`, `docs/DATA_FLOW.md`, `docs/RESEARCH_PLAN.md`, and the ADR had
+every phase-number cross-reference (including range expressions like "Phases 2–9")
+checked and updated individually.
+
+**What was built**: `core.models` gained `Chunk`/`ChunkMetadata`/`ChunkingStrategy`,
+mirroring `Document`/`DocumentMetadata` exactly. `core.errors` gained a small
+`ChunkingError`/`UnsupportedDocumentTypeError` pair. New
+`ingestion/chunking/` package: `tokenizer.py` (real `cl100k_base` token counting —
+see the vendoring decision below), `config.py` (target/overlap/min/max tokens,
+parent/child targets, dedup, content-filter regexes), `base.py` (the shared
+`Chunker` protocol, absolute-offset `TextSpan` tracking, the fenced-code-block-
+protecting recursive splitter every structure-aware strategy builds on), and one file
+per strategy: `fixed_token.py`, `recursive.py`, `heading_aware.py` (plus a small,
+justified enhancement to `ingestion/parsers/html.py` to emit markdown-style heading
+markers — the existing parser discarded heading structure entirely), `code_ast.py`
+(Python via stdlib `ast`), `code_heuristic.py` (every other language — regex +
+indentation-level `end`/brace matching, explicitly labeled heuristic, not AST),
+`parent_child.py`. Plus `registry.py`, `pipeline.py` (cross-document dedup, since
+chunking a whole source at once can see duplicates no single document's own chunker
+call could), `report.py`, `analysis.py` (the token-distribution/duplicate-rate/
+throughput/storage analysis — exposed as `agentforge chunks analyze`, not a separate
+script, consistent with `agentforge ingest stats`). CLI gained
+`chunks {list-strategies,run,analyze}`.
+
+**Design correction made during implementation, not in the original plan**: the plan
+assumed `tiktoken.get_encoding("cl100k_base")` was a normal dependency call; it
+actually downloads the ~1.6MB BPE vocabulary from a CDN on first use, caching it
+outside the repo (confirmed by inspecting `tiktoken.load.read_file` and watching it
+write to a temp `data-gym-cache` directory). That would make token counting —
+and therefore every chunking strategy — silently require network access, directly
+contradicting the "no network access" requirement for the sample corpus and CI.
+Fixed by vendoring the file locally (`ingestion/chunking/data/cl100k_base.tiktoken`,
+sha256 verified against tiktoken's own `expected_hash` for this encoding before
+committing it) and constructing the `tiktoken.Encoding` directly from the local file,
+bypassing the URL-fetching path entirely. Caught by actually inspecting where the
+file landed on disk, not assumed from reading tiktoken's README.
+
+**Actual verification results** (all run for real this session):
+
+| Check | Result |
+|---|---|
+| `ruff check` / `format --check` | Pass |
+| `mypy --strict src` | Pass, after fixing real type errors (chunker `strategy_name` class attributes inferred as plain `str` instead of the `ChunkingStrategy` literal; `ast.FunctionDef.end_lineno`'s nullable type requiring an explicit helper instead of scattered `# type: ignore`s) |
+| Unit tests | **189 passed**, 0 failed (up from 116 after Phase 1) — per-strategy tests for all 5 strategies covering empty documents, a single "word" too large for even `max_tokens` (forces the hard-split fallback), a malformed Python snippet (AST parse failure falling back to `recursive_split` without crashing), real Ruby/Go-shaped code exercising the heuristic boundary-finder through nested blocks, cross-document deduplication, parent-child orphan-promotion when a parent is filtered out, and an end-to-end no-network test against the hand-written fixture corpus |
+| `agentforge chunks run <source> --compare` against all 5 **real** Phase 1 sources | **Pass — 21 (source, strategy) runs, 3,248 total chunks, ~5.0MB on disk, 0 errors.** Full breakdown in `docs/CHUNKING_ANALYSIS.md` |
+| Re-running a strategy against unchanged documents | **Pass** — `shasum` on `otel-io-concepts`/`heading_aware`'s `chunks.jsonl` was byte-identical across two runs, confirming determinism |
+| `agentforge chunks analyze` | Ran for real; correctly reported per-run token-length distributions, duplicate rates, chunk-size-by-document-type, throughput, and storage size |
+
+**Real, honest findings** (full detail in `docs/CHUNKING_ANALYSIS.md`): `heading_aware`
+produces ~2–2.5x more chunks than `fixed_token`/`recursive` at *lower* total token
+mass; `parent_child` always has 30–100% *higher* total token mass than `heading_aware`
+on the same source, since parents and children both store (overlapping) content — a
+real, measured storage cost of the parent-document-retrieval pattern, not a bug.
+**No real source contained Python code** — `ASTChunker` never ran against real content
+this phase; it's validated against the synthetic fixture corpus and dedicated unit
+tests instead, and that gap is stated explicitly rather than assumed away.
+
+**Limitations / honestly reported**:
+
+- `HeuristicCodeChunker` is regex + indentation heuristics, not a parser — doesn't
+  understand strings/comments/heredocs. Worked correctly on the one real non-Python
+  file in the corpus (`email_server.rb`); not stress-tested against adversarial code.
+  A real multi-language answer is tree-sitter, deliberately deferred.
+- `ParentChildChunker` covers markdown/HTML and Python only this phase, not the
+  heuristic-boundary languages — extending it is straightforward but wasn't built,
+  since the real corpus's only non-Python code is one small file.
+- No Parquet output, though offered as an option — JSONL chosen deliberately at this
+  corpus's actual scale (3,248 chunks, ~5MB); `pyarrow`'s columnar benefits aren't
+  earning their dependency weight yet.
+- Chunking has no incremental sync (full regeneration per run) — a deliberate choice,
+  not an oversight, since chunking has no network component to make incremental-skip
+  worth its complexity, unlike ingestion.
+- Overlap can echo a few trailing tokens of a preceding fenced code block into the
+  next chunk at small `target_tokens` values — the code block itself is never split,
+  only its tail is echoed; observed and documented, not hidden.

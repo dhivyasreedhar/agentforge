@@ -5,12 +5,13 @@ agents. Its reference application is autonomous engineering-incident investigati
 against the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo).
 Its original research contribution is **adaptive, budget-aware agent execution**.
 
-**Status: Phase 1 (Data Ingestion Pipeline) done.** No agent, no retrieval/embeddings,
-no model calls exist yet. What exists today: the project scaffold (Phase 0) and a
+**Status: Phase 4 (Document Processing & Chunking) done.** No agent, no embeddings, no
+model calls exist yet. What exists today: the project scaffold (Phase 0), a
 config-driven ingestion pipeline (Phase 1) that pulls real documents from five public
-sources into normalized, deduplicated, incrementally-synced local storage. See
-`docs/ROADMAP.md` for what each later phase adds, and `docs/ARCHITECTURE.md` for the
-target design everything here builds toward.
+sources, and a chunking subsystem (Phase 4) with five comparable chunking strategies
+(fixed-token, recursive, heading-aware, AST-aware, parent-child) turning those
+documents into retrieval-sized chunks. See `docs/ROADMAP.md` for what each later phase
+adds, and `docs/ARCHITECTURE.md` for the target design everything here builds toward.
 
 ## Setup
 
@@ -79,6 +80,26 @@ Integration tests that hit the live sources for real are in `tests/integration/`
 are skipped by default (`pytest -m "not integration"`, the default — see
 `pyproject.toml`); run them explicitly with `uv run pytest -m integration`.
 
+## Document processing & chunking (Phase 4)
+
+Chunks whatever Phase 1 already ingested — no network involved. Five strategies,
+comparable side-by-side; see `docs/CHUNKING_ANALYSIS.md` for real results, observed
+differences, and limitations.
+
+```bash
+uv run agentforge chunks list-strategies
+uv run agentforge chunks run otel-io-concepts --compare    # every applicable strategy
+uv run agentforge chunks run otel-io-concepts --strategy heading_aware
+uv run agentforge chunks analyze                            # stats across every run found
+```
+
+Chunk output lives at `data/processed/<source>/chunks/<strategy>/chunks.jsonl`
+(gitignored, same convention as `documents.jsonl`). Token counting uses a locally
+vendored `cl100k_base` vocabulary (`src/agentforge/ingestion/chunking/data/`,
+~1.6MB, committed) — chunking never needs network access, including in CI; see
+`tests/fixtures/sample_corpus/` and `tests/unit/ingestion/test_sample_corpus_chunking.py`
+for the no-network fixture corpus and end-to-end test this enables.
+
 ## API
 
 ```bash
@@ -108,15 +129,16 @@ be bumped deliberately, not left floating on `latest`.
 src/agentforge/
 ├── core/            # value objects, typed Protocol interfaces, errors, config, logging, health — implemented
 ├── api/             # FastAPI app (health/info only this phase) — implemented
-├── cli.py           # minimal CLI (version, healthcheck, ingest) — implemented
+├── cli.py           # minimal CLI (version, healthcheck, ingest, chunks) — implemented
 ├── ingestion/       # connectors, parsers, pipeline, manifests/checkpoints/reports — implemented (Phase 1)
-├── agents/          # planning, orchestration, budget control — empty until Phase 2/5/10
-├── retrieval/       # hybrid dense+lexical retrieval — empty until Phase 4
-├── memory/          # episodic/semantic/session memory — empty until Phase 3/6
+│   └── chunking/    # 5 chunking strategies, tokenizer, pipeline, analysis — implemented (Phase 4)
+├── agents/          # planning, orchestration, budget control — empty until Phase 2/6/11
+├── retrieval/       # hybrid dense+lexical retrieval — empty until Phase 5
+├── memory/          # episodic/semantic/session memory — empty until Phase 3/7
 ├── tools/           # tool registry interfaces — empty until Phase 2/3
-├── models/          # model provider gateway — empty until Phase 2/7
-├── evaluation/      # golden-scenario evaluation harness — empty until Phase 9
-├── observability/   # event streaming, self-instrumentation — empty until Phase 8
+├── models/          # model provider gateway — empty until Phase 2/8
+├── evaluation/      # golden-scenario evaluation harness — empty until Phase 10
+├── observability/   # event streaming, self-instrumentation — empty until Phase 9
 └── integrations/    # OTel Demo tool adapters — empty until Phase 2
 ```
 
@@ -131,6 +153,8 @@ responsibility — no placeholder classes or unused abstractions.
 - `docs/RESEARCH_PLAN.md` — the adaptive budget-aware execution research contribution
 - `docs/DATA_SOURCES.md` — every data source used (Phase 1's ingestion sources, verified;
   the eventual investigation agent's telemetry sources, design-only)
+- `docs/CHUNKING_ANALYSIS.md` — Phase 4's real chunking-strategy comparison, limitations,
+  and tradeoffs
 - `docs/adr/` — architecture decision records
 - `docs/progress-log.md` — dated, append-only record of what's actually been done
 

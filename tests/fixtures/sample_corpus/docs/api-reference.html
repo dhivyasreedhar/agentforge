@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>Widget API Reference</title>
+  <style>body { font-family: sans-serif; }</style>
+</head>
+<body>
+  <h1>Widget API Reference</h1>
+  <p>This page documents the HTTP API for the widget service.</p>
+
+  <h2>Endpoints</h2>
+  <p>All endpoints are prefixed with <code>/api/v1</code>.</p>
+
+  <h3>GET /widgets</h3>
+  <p>Lists all widgets, paginated 50 at a time.</p>
+
+  <h3>POST /widgets</h3>
+  <p>Creates a new widget. Requires a JSON body with a <code>name</code> field.</p>
+
+  <h2>Errors</h2>
+  <p>Errors are returned as JSON with a <code>code</code> and <code>message</code> field.</p>
+
+  <script>console.log("tracking pixel");</script>
+</body>
+</html>

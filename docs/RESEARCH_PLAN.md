@@ -1,7 +1,7 @@
 # Research Plan: Adaptive Budget-Aware Agent Execution
 
-Status: **design only**. This document fixes the experimental design *before* Phase 10
-exists, specifically so that when Phase 10 runs, we're executing a plan laid down in
+Status: **design only**. This document fixes the experimental design *before* Phase 11
+exists, specifically so that when Phase 11 runs, we're executing a plan laid down in
 advance rather than retrofitting a story onto whatever numbers come out. No number in
 this document is a result — every number-shaped thing here is a placeholder for "to be
 measured," explicitly marked as such.
@@ -11,7 +11,7 @@ measured," explicitly marked as such.
 Running an autonomous investigation agent against a fixed, uniform budget per step
 (always the expensive model, always deep retrieval, regardless of how hard or easy a given
 step actually is) is the default and the simplest thing to build — it's exactly what
-Phases 2–9 do. It is very likely wasteful: trivial steps (e.g. "read this one config file")
+Phases 2–10 do. It is very likely wasteful: trivial steps (e.g. "read this one config file")
 don't need the expensive model or deep retrieval; hard steps (e.g. correlating a trace
 anomaly with a metric regression across services) might need more than a uniform budget
 gives them. **Adaptive budget-aware execution** is the hypothesis that allocating budget
@@ -20,18 +20,18 @@ progresses, improves the accuracy-cost-latency tradeoff versus fixed allocation.
 
 ## Hypothesis
 
-H1: For incident-investigation tasks of the kind in the Phase 9 golden-scenario set, an
+H1: For incident-investigation tasks of the kind in the Phase 10 golden-scenario set, an
 adaptive budget controller achieves higher accuracy-per-dollar and/or accuracy-per-second
 than any single fixed-budget baseline, at equal or lower total budget.
 
-This is stated as a hypothesis to be tested, not a claim. Phase 10 may falsify it; a
+This is stated as a hypothesis to be tested, not a claim. Phase 11 may falsify it; a
 falsified H1 is a reportable, valid result, not a failed phase.
 
 ## Independent variables
 
 - **Budget policy**: fixed-cheap / fixed-expensive / fixed-even-split (baselines, defined
   below) vs. adaptive (the `BudgetController` implementation under test).
-- **Model tier routing**: which model (from Phase 7's gateway) a step uses, as decided by
+- **Model tier routing**: which model (from Phase 8's gateway) a step uses, as decided by
   the active budget policy.
 - **Retrieval depth**: `k` (number of chunks) and whether reranking/multi-hop is used for
   a given retrieval step, as decided by the active budget policy.
@@ -42,9 +42,9 @@ falsified H1 is a reportable, valid result, not a failed phase.
 ## Dependent variables (what gets measured)
 
 - **Accuracy**: does the run's final report identify the ground-truth root cause recorded
-  in the golden scenario? Scored by the `EvaluationMetric` implementations from Phase 9 —
+  in the golden scenario? Scored by the `EvaluationMetric` implementations from Phase 10 —
   the exact scoring rubric (exact match on affected service + causal factor, or a graded
-  rubric) is decided when Phase 9 is actually planned, not asserted here.
+  rubric) is decided when Phase 10 is actually planned, not asserted here.
 - **Cost**: total `CostEstimate.amount_usd` summed from the Model Gateway's real per-call
   responses (`ARCHITECTURE.md` Section 2) — never estimated or modeled, always the sum of
   actually-recorded spend for that run.
@@ -73,15 +73,15 @@ memory, to avoid asserting specifics about the demo that haven't been verified; 
 `DATA_SOURCES.md`). Each golden scenario records: the injected fault, the expected root
 cause, and the expected affected service(s), as ground truth for scoring. The evaluation
 set's size and composition (how many scenarios, how many repetitions per scenario to
-control for model-call variance) is decided at Phase 9 planning time, when we know what's
+control for model-call variance) is decided at Phase 10 planning time, when we know what's
 actually practical to run repeatedly against real models without unbounded cost — not
 fixed here as an arbitrary number.
 
 ## Honesty commitments
 
-These are binding on how Phase 10 (and Phase 9's harness in general) gets reported:
+These are binding on how Phase 11 (and Phase 10's harness in general) gets reported:
 
-1. **No benchmark numbers exist until Phase 10 actually runs.** Nothing in this repository
+1. **No benchmark numbers exist until Phase 11 actually runs.** Nothing in this repository
    states a specific accuracy/cost/latency figure for AgentForge before that run happens.
 2. **Every reported number traces to a logged run.** A number in a results writeup must be
    reconstructable from `run_events`/evaluation records in Postgres — never typed in from
@@ -92,6 +92,6 @@ These are binding on how Phase 10 (and Phase 9's harness in general) gets report
 4. **Variance is reported, not hidden.** Given LLM call non-determinism, single-run
    comparisons are not treated as conclusive; repetitions and their spread are reported
    alongside any mean/aggregate.
-5. **Scope of claims matches scope of evidence.** A result on the Phase 9 golden-scenario
+5. **Scope of claims matches scope of evidence.** A result on the Phase 10 golden-scenario
    set (grounded in OTel Demo incidents) is reported as exactly that — not generalized to
    "agents" or "incident investigation" broadly.

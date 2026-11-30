@@ -32,7 +32,7 @@ payload-filtered hybrid search (e.g. restrict to one service's chunks) at a poin
 operational cost of a second datastore is accepted in exchange for not fighting Postgres
 extensions for a core capability (retrieval) the whole reference application depends on.
 This is revisited if Qdrant's operational cost turns out to outweigh that benefit once
-real ingestion volume exists (Phase 4).
+real ingestion volume exists (Phase 5).
 
 ### 2. Async-first execution with a DAG-based Orchestration Engine
 
@@ -48,8 +48,8 @@ what Phase 2–3 build first — but incident investigation has naturally parall
 sub-questions (e.g. "check service A's traces" and "check service B's metrics" don't
 depend on each other), and the research contribution (budget allocation across steps)
 is only interesting to measure once there's more than one step to allocate across
-concurrently. The DAG/concurrency model is adopted as the target architecture from Phase 5
-onward rather than retrofitted later, so Phases 2–4 are built against interfaces
+concurrently. The DAG/concurrency model is adopted as the target architecture from Phase 6
+onward rather than retrofitted later, so Phases 2–5 are built against interfaces
 (`Planner`, `Orchestrator`) that don't have to change shape when DAG execution lands.
 
 ### 3. Dual checkpointing: append-only event log + materialized state snapshot
@@ -62,7 +62,7 @@ replayability) or snapshot-only (simpler, fast resume, no replay).
 
 **Why not chosen**: event-log-only makes resuming a long run O(n) in the number of past
 events; snapshot-only loses the replay/audit trail that both debugging and the
-Observability subsystem (Phase 8) and Evaluation Harness (Phase 9) depend on. The extra
+Observability subsystem (Phase 9) and Evaluation Harness (Phase 10) depend on. The extra
 write per checkpoint is accepted because both properties (fast resume, full replay) are
 actually needed by name in later phases already on the roadmap — this isn't speculative
 future-proofing, it's avoiding a known rework.
@@ -104,15 +104,15 @@ base class to maintain.
 - Operating three datastores (Postgres, Qdrant, Redis) from Phase 2 onward is more
   infrastructure than a single-database design, accepted for the retrieval and ephemeral-
   state reasons above — but infra is still introduced per-phase (Qdrant isn't stood up
-  until Phase 4 actually needs it; Redis not until Phase 3), not all three on day one.
+  until Phase 5 actually needs it; Redis not until Phase 3), not all three on day one.
 - The DAG/concurrency model means Phases 2–3's simpler linear loop must be built against
   the `Planner`/`Orchestrator` interfaces from the start, even though early phases don't
   yet exercise real concurrency — a small amount of apparent over-abstraction early,
   traded against not reshaping those interfaces later.
-- Keeping the Budget Controller a no-op/fixed-policy stub through Phases 2–9 (with a real
-  adaptive implementation only in Phase 10) means the interface exists long before its
+- Keeping the Budget Controller a no-op/fixed-policy stub through Phases 2–10 (with a real
+  adaptive implementation only in Phase 11) means the interface exists long before its
   real implementation — acceptable because the interface itself is cheap, and the
-  alternative (adding it retroactively in Phase 10) would require re-touching every
+  alternative (adding it retroactively in Phase 11) would require re-touching every
   subsystem that consults it.
 
 ## References
