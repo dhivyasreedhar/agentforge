@@ -1,12 +1,47 @@
 # Data Sources
 
-Status: **design only**. This document names every data source the reference application
-(autonomous incident investigation) draws on, where it comes from, and what role it plays.
-Where a specific implementation detail of the [OpenTelemetry
-Demo](https://github.com/open-telemetry/opentelemetry-demo) hasn't actually been verified
-by standing the demo up, that is flagged explicitly rather than stated as fact — this
-document would otherwise be exactly the kind of place a fabricated detail quietly creeps
-in.
+This document names every data source AgentForge draws on, where it comes from, what role
+it plays, and — for anything not yet verified by actually touching the live source — says
+so explicitly rather than stating it as fact. Two groups of sources: the five ingestion
+sources Phase 1 actually ingests from (below), and the OpenTelemetry Demo's own telemetry
+surfaces that the eventual investigation agent queries directly (still design-only,
+further down).
+
+## Phase 1: Ingestion Pipeline Sources
+
+Every row below was verified for real this phase — license, repository size, and
+structure checked via the GitHub API and raw file fetches before any connector was
+written or any byte downloaded, per the "verify before downloading or redistributing"
+requirement. Full reproduction instructions are in `README.md`; the exact subset
+definitions are in `configs/ingestion/sources.yaml`.
+
+| Source | License (verified) | Full repo size | Subset actually ingested | Actually downloaded |
+|---|---|---|---|---|
+| [open-telemetry/opentelemetry.io](https://github.com/open-telemetry/opentelemetry.io) | CC-BY-4.0 (content license; a separate `LICENSE-CODE` covers the site's code) | 133MB | `content/en/docs/concepts/` via sparse git checkout, capped at 20 files | 20 markdown documents, 4.6MB on disk |
+| [open-telemetry/opentelemetry-demo](https://github.com/open-telemetry/opentelemetry-demo) | Apache-2.0 | 62MB | Root docs + `src/email/` (verified live to be a **Ruby** service — not Python, an initial assumption this session corrected after checking the actual file listing) via sparse git checkout | 10 documents (5 markdown + 1 Ruby source file + 1 Dockerfile + 2 text), 884KB on disk |
+| [kubernetes/website](https://github.com/kubernetes/website) | CC-BY-4.0 | 579MB | `content/en/docs/concepts/overview/` via sparse git checkout, capped at 20 files | 20 markdown documents, 3.9MB on disk |
+| [danluu/post-mortems](https://github.com/danluu/post-mortems) | **None declared** — no LICENSE file. It's a curated list of links to *external* postmortems with short original summaries. Treated as internal-indexing-only in this project: ingested for local use, not redistributed as a standalone copy. | 96KB (single `README.md`) | The one `README.md`, fetched via the GitHub Contents API (no clone needed) | 1 document, 96KB on disk |
+| [logpai/loghub](https://github.com/logpai/loghub) | Custom in-repo `LICENSE`: free for research/academic use, conditioned on attributing the repo and citing the loghub paper | 7MB repo (the actual multi-GB-per-dataset log archives are hosted externally on Zenodo and are **not** part of this repo or this ingestion) | The maintainer-shipped `Linux/` "2k" reproducible sample (`Linux_2k.log` + its `_structured.csv`/`_templates.csv` companions + `README.md`) via the GitHub Contents API | 4 documents, 548KB on disk |
+
+**Totals from the actual run this session**: 55 documents, ~11MB on disk across all five
+sources (`data/raw/` + `data/processed/`), zero failures, zero fabricated counts — every
+number above is read directly from a real `IngestionReport`/manifest produced by running
+`agentforge ingest run --all`, not estimated. See `docs/progress-log.md` for the full
+run log including timings and the incremental-sync (second-run) results.
+
+**Correction made during implementation**: the `opentelemetry-demo` source's config
+originally assumed the `email` service was Python and used a literal (non-recursive)
+`Dockerfile` glob; both were wrong — checking the live repo showed the service is Ruby,
+and the glob needed a `*` prefix to match a nested path. Fixed in
+`configs/ingestion/sources.yaml` before the final run; see the progress log entry for
+what the first (wrong) run actually produced versus the corrected one.
+
+## OpenTelemetry Demo: investigation-time telemetry sources (design only)
+
+Status for this section only: **design only**, for the eventual investigation agent
+(Phase 4+), not yet implemented. Where a specific implementation detail hasn't actually
+been verified by standing the demo up, that is flagged explicitly rather than stated as
+fact.
 
 ## Why the OpenTelemetry Demo
 

@@ -1,0 +1,91 @@
+# Ingestion source configuration (Phase 1). Every source here was verified for
+# license, size, and structure before being added — see docs/DATA_SOURCES.md for
+# the verification notes and docs/progress-log.md for actual run results.
+#
+# Every subset is deliberately small and reproducible: a specific small
+# subdirectory via sparse git checkout, or a specific small file/directory via
+# the GitHub API — never a full clone of these (in three cases, very large)
+# repositories.
+
+sources:
+  - name: otel-io-concepts
+    connector_type: git_repository
+    license: "CC-BY-4.0 (content license; see LICENSE-CODE for site code)"
+    description: >
+      OpenTelemetry documentation site — the "concepts" doc subtree. Source:
+      https://github.com/open-telemetry/opentelemetry.io
+    repo_url: https://github.com/open-telemetry/opentelemetry.io.git
+    ref: HEAD
+    sparse_paths:
+      - content/en/docs/concepts
+    include_globs:
+      - "*.md"
+    max_items: 20
+
+  - name: otel-demo-docs-and-email-service
+    connector_type: git_repository
+    license: Apache-2.0
+    description: >
+      OpenTelemetry Demo (the project's reference application) — root docs plus
+      the small "email" service's source, as a source-code ingestion sample.
+      Source: https://github.com/open-telemetry/opentelemetry-demo
+    repo_url: https://github.com/open-telemetry/opentelemetry-demo.git
+    ref: HEAD
+    # cone-mode sparse-checkout always includes top-level loose files (the root
+    # .md docs) for free; src/email is the only directory that needs listing.
+    sparse_paths:
+      - src/email
+    # The email service is Ruby (email_server.rb, Gemfile), not Python —
+    # verified against the live repo listing, not assumed.
+    include_globs:
+      - "*.md"
+      - "*.rb"
+      - "*Gemfile*"
+      - "*Dockerfile"
+    max_items: 25
+
+  - name: k8s-docs-concepts-overview
+    connector_type: git_repository
+    license: CC-BY-4.0
+    description: >
+      Kubernetes documentation site — the small "concepts/overview" doc subtree.
+      Source: https://github.com/kubernetes/website
+    repo_url: https://github.com/kubernetes/website.git
+    ref: HEAD
+    sparse_paths:
+      - content/en/docs/concepts/overview
+    include_globs:
+      - "*.md"
+    max_items: 20
+
+  - name: danluu-post-mortems
+    connector_type: github_api
+    license: "none declared — internal indexing only, not redistributed (see docs/DATA_SOURCES.md)"
+    description: >
+      A curated list of links to external postmortems, as a single README.
+      Source: https://github.com/danluu/post-mortems
+    owner: danluu
+    repo: post-mortems
+    api_path: README.md
+    ref: master
+    include_globs:
+      - "*.md"
+    max_items: 5
+
+  - name: loghub-linux-sample
+    connector_type: github_api
+    license: "Custom research license (in-repo LICENSE): free for research/academic use, attribute the repo + cite the loghub paper"
+    description: >
+      The small, maintainer-shipped "2k" reproducible log sample for the Linux
+      system log dataset (full datasets are multi-GB, hosted on Zenodo, and are
+      explicitly out of scope for this subset). Source:
+      https://github.com/logpai/loghub
+    owner: logpai
+    repo: loghub
+    api_path: Linux
+    ref: master
+    include_globs:
+      - "*.log"
+      - "*.csv"
+      - "*.md"
+    max_items: 10

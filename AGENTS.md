@@ -4,7 +4,7 @@ A model-agnostic framework for building, running, and evaluating autonomous LLM
 agents (reference application: incident investigation against the OpenTelemetry
 Demo; research contribution: adaptive budget-aware agent execution). See
 `README.md` for setup and `docs/ARCHITECTURE.md` / `docs/ROADMAP.md` for design and
-current status — status is Phase 0 (foundations) as of this writing.
+current status — status is Phase 1 (data ingestion pipeline) done, as of this writing.
 
 ## Working in this repo
 

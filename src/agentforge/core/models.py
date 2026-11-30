@@ -181,3 +181,55 @@ class MetricResult(BaseModel):
     metric_name: str
     value: float
     passed: bool | None = None
+
+
+DocumentType = Literal["markdown", "html", "source_code", "log_dataset", "tabular", "text"]
+SourceType = Literal["local_directory", "git_repository", "github_api"]
+
+
+class DocumentMetadata(BaseModel):
+    """Everything about where a Document came from and how it got here. Every field
+    the user's Phase 1 request named explicitly is here: original source URL/path,
+    source revision, content hash, ingestion timestamp, document type, and
+    source-specific metadata (`extra`).
+    """
+
+    source_name: str
+    source_type: SourceType
+    source_uri: str
+    """The document's original location: a local filesystem path, a
+    `git@`/`https://` repo URL + relative path, or a GitHub API contents URL —
+    always resolvable back to where this content actually came from.
+    """
+    source_revision: str | None = None
+    """A git commit SHA when known; None for connectors with no natural revision
+    concept (e.g. a plain local directory with no git history).
+    """
+    content_hash: str
+    """sha256 of the raw bytes, hex-encoded. The basis for deduplication and for
+    incremental sync's unchanged/changed detection (see `ingestion/manifest.py`).
+    """
+    ingested_at: datetime
+    document_type: DocumentType
+    title: str | None = None
+    language: str | None = None
+    """Natural language (for docs) or programming language (for source code), when
+    detected; None when not applicable or not detected.
+    """
+    extra: dict[str, Any] = Field(default_factory=dict)
+    """Connector/parser-specific metadata that doesn't earn its own field: e.g.
+    frontmatter for markdown, line/byte counts for logs, CSV column names for
+    tabular files.
+    """
+
+
+class Document(BaseModel):
+    """A single normalized, ingested unit of content."""
+
+    document_id: str
+    """Deterministic: derived from (source_name, relative path) — stable across
+    re-ingestion runs so the same logical document always gets the same id.
+    """
+    metadata: DocumentMetadata
+    content: str
+    byte_size: NonNegativeInt

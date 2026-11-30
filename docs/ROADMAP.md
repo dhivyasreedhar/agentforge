@@ -3,44 +3,88 @@
 Status column reflects reality, not intent — updated as phases actually complete. Every
 phase follows the same cycle before any code is written: inspect the repo as it actually
 stands, propose an implementation plan, get it approved, implement, run tests for real,
-report actual results and limitations. See `docs/progress-log.md` (created in Phase 0's
-code-scaffold turn) for the dated record of what actually happened per phase.
+report actual results and limitations. See `docs/progress-log.md` for the dated record of
+what actually happened per phase.
 
 Each phase lists its infra additions explicitly — infra is introduced only in the phase
 that actually uses it, never ahead of need.
 
+**Reordering note**: the original roadmap put ingestion at (old) Phase 3, after a
+demo-specific agent loop. The user's Phase 1 request reordered this — a general,
+source-agnostic ingestion pipeline now comes first, split into its own phase from
+embeddings/hybrid-retrieval (now Phase 4). Phases 2–10 below are the original Phases
+1–9, renumbered; their scope is otherwise unchanged. See `docs/progress-log.md`'s Phase 1
+entry for the full reasoning.
+
 | # | Phase | Status |
 |---|---|---|
-| 0 | Foundations | **In progress** (this turn: architecture docs only) |
-| 1 | OTel Demo environment + minimal tool-using agent | Not started |
-| 2 | Multi-step reasoning + universal tool registry | Not started |
-| 3 | Ingestion & hybrid RAG | Not started |
-| 4 | DAG planning & dynamic replanning | Not started |
-| 5 | Persistent memory & context management | Not started |
-| 6 | Multi-model gateway | Not started |
-| 7 | Observability | Not started |
-| 8 | Evaluation harness | Not started |
-| 9 | Adaptive budget-aware execution (research contribution) | Not started |
+| 0 | Foundations | **Done** |
+| 1 | Data ingestion pipeline | **Done** |
+| 2 | OTel Demo environment + minimal tool-using agent | Not started |
+| 3 | Multi-step reasoning + universal tool registry | Not started |
+| 4 | Embeddings & hybrid RAG | Not started |
+| 5 | DAG planning & dynamic replanning | Not started |
+| 6 | Persistent memory & context management | Not started |
+| 7 | Multi-model gateway | Not started |
+| 8 | Observability | Not started |
+| 9 | Evaluation harness | Not started |
+| 10 | Adaptive budget-aware execution (research contribution) | Not started |
 
 ---
 
 ### Phase 0 — Foundations
 
-**Scope**: Architecture documentation (this turn — `ARCHITECTURE.md`, `DATA_FLOW.md`,
-`ROADMAP.md`, `RESEARCH_PLAN.md`, `DATA_SOURCES.md`, `adr/0001-architecture.md`). A
-separate, later-approved plan covers the actual code scaffold: repo tooling (`uv`, ruff,
-mypy, pytest), the `core` package (value objects + protocols from `ARCHITECTURE.md`
-Section 2, no other subsystem yet), exception hierarchy, and `docs/progress-log.md`.
+**Scope**: Architecture documentation, then a separate code-scaffold turn: repo tooling
+(`uv`, ruff, mypy, pytest), the `core` package (value objects + protocols), exception
+hierarchy, structured logging, env config, a minimal CLI, a health-check API,
+Dockerfile/docker-compose (optional Postgres/Qdrant/Redis), CI workflow.
 
-**Exit criteria**:
-- All six architecture documents exist, are internally consistent, and assert no fact
-  about the OTel Demo or any benchmark that hasn't been verified.
-- (Code-scaffold sub-phase, separately approved) `uv sync`, lint, typecheck, and test all
-  pass for real, with actual output reported.
+**Exit criteria — met**: all six architecture documents written and internally
+consistent; `uv sync`, `ruff check`/`format --check`, `mypy --strict`, and `pytest` (39
+tests) all passed for real; a real Docker build + container smoke test succeeded.
 
-**Infra introduced**: none.
+**Infra introduced**: none (Postgres/Qdrant/Redis configured as optional in
+docker-compose, never required).
 
-### Phase 1 — OTel Demo environment + minimal tool-using agent
+### Phase 1 — Data ingestion pipeline
+
+**Scope**: A reusable, config-driven ingestion pipeline: three connector types (local
+directory, git repository via sparse+shallow clone, GitHub Contents API), four content
+parsers (markdown, HTML, source code, structured log/tabular), normalized
+`Document`/`DocumentMetadata` models in `core`, content hashing + deduplication,
+incremental sync (connector-native change tokens with a content-hash fallback),
+per-source manifests/checkpoints/reports, retry with backoff, GitHub-rate-limit-aware
+handling, and `agentforge ingest {list-sources,run,stats}` CLI commands. No embeddings,
+no retrieval, no agent reasoning — explicitly out of scope, deferred to Phase 4.
+
+**Sources** (verified for license/size/structure before any download — see
+`docs/DATA_SOURCES.md`): `open-telemetry/opentelemetry.io`, `open-telemetry/opentelemetry-demo`,
+`kubernetes/website`, `danluu/post-mortems`, `logpai/loghub` — each ingested as a small,
+reproducible subset (a specific sparse-checked-out subdirectory, or a specific
+small file/directory via the GitHub API), never a full clone.
+
+**Exit criteria — met, with real numbers**:
+- All five sources ingested successfully in a real run: **55 documents, ~11MB on disk,
+  zero failures** (`agentforge ingest run --all`).
+- A second real run against the same five sources showed incremental sync working:
+  **0 documents re-parsed, 100% skipped-as-unchanged**, with the two GitHub-API-backed
+  sources making **zero** HTTP requests on the fast path (change-token match before any
+  fetch).
+- 116 unit tests (connectors against a real local git repo + `httpx.MockTransport`;
+  parsers against valid and malformed input; pipeline against duplicate/incremental/
+  malformed/connector-failure scenarios) + 10 integration tests against the five live
+  sources, all passing for real.
+- `ruff check`/`format --check` and `mypy --strict` clean.
+- One real bug caught and fixed during the real run: the `opentelemetry-demo` source's
+  config assumed Python and a non-recursive `Dockerfile` glob; the live repo showed the
+  `email` service is actually Ruby. Corrected in `configs/ingestion/sources.yaml` before
+  the numbers above were captured — see `docs/progress-log.md`.
+
+**Infra introduced**: none (no DB — manifests/checkpoints/reports are local JSON/JSONL
+under `data/processed/`, kept separate from `data/raw/`'s downloaded bytes; both
+subtrees are gitignored).
+
+### Phase 2 — OTel Demo environment + minimal tool-using agent
 
 **Scope**: Stand up the OpenTelemetry Demo via docker-compose. Build read-only tool
 adapters confirmed against the running demo (trace query, metric query, log query, source
@@ -59,7 +103,7 @@ endpoint to submit an investigation and one to fetch its result.
 
 **Infra introduced**: PostgreSQL, OTel Demo (docker-compose).
 
-### Phase 2 — Multi-step reasoning + universal tool registry
+### Phase 3 — Multi-step reasoning + universal tool registry
 
 **Scope**: Replace the single tool call with a ReAct-style loop over multiple steps. Add
 the formal `Tool Registry` (typed registration/discovery per `ARCHITECTURE.md` Section 2),
@@ -73,20 +117,20 @@ registry supports registering a new tool without touching the orchestration loop
 
 **Infra introduced**: Redis.
 
-### Phase 3 — Ingestion & hybrid RAG
+### Phase 4 — Embeddings & hybrid RAG
 
-**Scope**: Build the ingestion flow from `DATA_FLOW.md` for real: loaders for OTel Demo
-source/docs, chunker, embedder, Qdrant writer, Postgres lexical (`tsvector`) writer. Build
-hybrid retrieval: dense (Qdrant) + lexical (Postgres) + a reranker, plus multi-hop query
-decomposition for questions that need more than one retrieval round.
+**Scope**: Build on Phase 1's ingested `Document`s (not re-ingesting from scratch):
+embed them into Qdrant, index the lexical half into Postgres `tsvector`, build hybrid
+retrieval (dense + lexical + reranker), plus multi-hop query decomposition for questions
+that need more than one retrieval round.
 
-**Exit criteria**: ingesting the demo's own source tree produces retrievable chunks;
-a retrieval test demonstrates hybrid (dense+lexical) results outperforming either alone on
-a small hand-labeled query set (reported honestly — including if it doesn't).
+**Exit criteria**: the Phase 1 document set is embedded and retrievable; a retrieval test
+demonstrates hybrid (dense+lexical) results outperforming either alone on a small
+hand-labeled query set (reported honestly — including if it doesn't).
 
 **Infra introduced**: Qdrant.
 
-### Phase 4 — DAG planning & dynamic replanning
+### Phase 5 — DAG planning & dynamic replanning
 
 **Scope**: Replace the fixed step sequence with a real `Planner` that builds a DAG from a
 goal and revises it when new evidence changes the picture (`replan`). Orchestration
@@ -98,11 +142,11 @@ produces a visibly revised DAG (not just a longer linear chain); a forced mid-ru
 and resume reaches the same final state without double-executing or double-spending
 budget on any node.
 
-**Infra introduced**: none new (uses Postgres from Phase 1).
+**Infra introduced**: none new (uses Postgres from Phase 2).
 
-### Phase 5 — Persistent memory & context management
+### Phase 6 — Persistent memory & context management
 
-**Scope**: Episodic memory (already partially present since Phase 1's persistence) and
+**Scope**: Episodic memory (already partially present since Phase 2's persistence) and
 semantic memory (distilled facts, written to Qdrant + Postgres) as first-class, queryable
 stores. Token-aware context assembly: summarization/trimming strategy for what actually
 goes into a model call's prompt, so investigations aren't bounded by a single model's
@@ -115,7 +159,7 @@ visible in the event log (not silent).
 
 **Infra introduced**: none new.
 
-### Phase 6 — Multi-model gateway
+### Phase 7 — Multi-model gateway
 
 **Scope**: A second `ModelProvider` implementation — an open-weight model (hosted or
 local, decided when this phase is actually planned, not guessed now) — plus routing and
@@ -129,10 +173,10 @@ the other without the run failing outright.
 **Infra introduced**: none new (provider-dependent — a local open-weight model might add
 a GPU-serving dependency, decided at plan time for this phase).
 
-### Phase 7 — Observability
+### Phase 8 — Observability
 
 **Scope**: Real-time streaming of the structured events already being written to
-`run_events` (Phases 1+), fanned out via Redis pub/sub to SSE/WebSocket API clients. A
+`run_events` (Phase 2+), fanned out via Redis pub/sub to SSE/WebSocket API clients. A
 run-replay capability (CLI or minimal UI) that reconstructs a run's timeline from
 `run_events` alone.
 
@@ -140,9 +184,9 @@ run-replay capability (CLI or minimal UI) that reconstructs a run's timeline fro
 in order; replaying a completed run from stored events alone reproduces the same timeline
 shown live.
 
-**Infra introduced**: none new (Redis pub/sub, using the Redis from Phase 2).
+**Infra introduced**: none new (Redis pub/sub, using the Redis from Phase 3).
 
-### Phase 8 — Evaluation harness
+### Phase 9 — Evaluation harness
 
 **Scope**: Golden incident scenarios manufactured via the OTel Demo's feature-flag fault
 injection (the eval-mode-only tool from `ARCHITECTURE.md` Section 8), each with a recorded
@@ -156,15 +200,15 @@ actually runs it.
 
 **Infra introduced**: none new.
 
-### Phase 9 — Adaptive budget-aware execution (research contribution)
+### Phase 10 — Adaptive budget-aware execution (research contribution)
 
 **Scope**: The `BudgetController` interface (declared since Phase 0, unimplemented until
 now) gets a real implementation that allocates/reallocates token/$/time budget across
 plan nodes based on estimated node value and remaining budget, choosing model tier
-(Phase 6's gateway) and retrieval depth (Phase 3's hybrid retrieval) accordingly. Full
+(Phase 7's gateway) and retrieval depth (Phase 4's hybrid retrieval) accordingly. Full
 experimental design in `RESEARCH_PLAN.md`.
 
-**Exit criteria**: an empirical comparison, using Phase 8's harness, of adaptive budget
+**Exit criteria**: an empirical comparison, using Phase 9's harness, of adaptive budget
 allocation against the fixed-budget baselines defined in `RESEARCH_PLAN.md`, on accuracy-
 per-dollar and accuracy-per-second — reported as whatever the numbers actually say,
 including a null or negative result if that's what happens.

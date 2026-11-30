@@ -48,3 +48,46 @@ class PersistenceError(AgentForgeError):
 
 class ConfigurationError(AgentForgeError):
     """Application configuration is missing or invalid."""
+
+
+class IngestionError(AgentForgeError):
+    """Base class for ingestion-pipeline failures. A separate hierarchy from the
+    agent-execution errors above — ingestion and agent execution are different
+    domains with different recovery policies.
+    """
+
+
+class ConnectorError(IngestionError):
+    """A source connector failed to list or fetch content."""
+
+
+class ConnectorTransientError(ConnectorError):
+    """A connector failure judged likely transient (a 5xx response, a network
+    blip during a git fetch) — the one ConnectorError subtype the pipeline's
+    retry policy actually retries. Deliberately distinct from the plain
+    `ConnectorError` raised for non-transient problems (decode failures, bad
+    config), so retrying a 404 or a malformed response is never attempted by
+    accident via broad exception-subclass matching.
+    """
+
+
+class ConnectorAuthError(ConnectorError):
+    """A source connector was rejected for lacking (or having invalid) credentials."""
+
+
+class ConnectorRateLimitError(ConnectorError):
+    """A source connector was rate-limited by the upstream service."""
+
+    def __init__(self, message: str, *, retry_after_seconds: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+class ConnectorNotFoundError(ConnectorError):
+    """The requested source item does not exist (e.g. a 404 from an API, or a
+    missing local path).
+    """
+
+
+class DocumentParsingError(IngestionError):
+    """A fetched item could not be parsed into a Document."""

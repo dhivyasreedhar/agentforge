@@ -9,9 +9,10 @@ of speculative scaffolding this phase is meant to avoid.
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
-from pydantic import AnyUrl, Field
+from pydantic import AnyUrl, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,6 +35,14 @@ class Settings(BaseSettings):
     database_url: AnyUrl | None = None
     redis_url: AnyUrl | None = None
     qdrant_url: AnyUrl | None = None
+
+    # Ingestion (Phase 1). data_dir holds raw/ and processed/ subtrees — see
+    # docs/ARCHITECTURE.md's "keep raw separate from processed" requirement and
+    # ingestion/pipeline.py. github_token is optional: unauthenticated GitHub API
+    # access works but is rate-limited to 60 requests/hour; set it to raise that
+    # limit. Never logged — SecretStr redacts it from reprs and structlog output.
+    data_dir: Path = Path("data")
+    github_token: SecretStr | None = None
 
 
 @lru_cache

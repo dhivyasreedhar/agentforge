@@ -74,3 +74,98 @@ output transcript in the session that produced this entry):
   phases will need. `uv` satisfied the pin using an existing anaconda 3.12.2
   interpreter rather than downloading its own — also valid against the `.python-version`
   constraint.
+
+## 2026-11-30 — Phase 1: Data ingestion pipeline
+
+**Roadmap reordering**: the original roadmap put a general ingestion pipeline at (old)
+Phase 3, after a demo-specific agent loop. This phase's request reordered that: a
+source-agnostic ingestion pipeline now comes first (Phase 1), split from embeddings/
+hybrid retrieval (now Phase 4, building on this phase's output rather than re-ingesting).
+`docs/ROADMAP.md` was rewritten to reflect this; old Phases 1–9 are now 2–10 with
+otherwise unchanged scope. `docs/ARCHITECTURE.md`, `docs/adr/0001-architecture.md`,
+`docs/RESEARCH_PLAN.md`, and `docs/DATA_FLOW.md` had every phase-number cross-reference
+updated to match — checked individually, not just a blind find-and-replace (a couple of
+range expressions like "Phase 1–2" needed hand-fixing after the mechanical pass).
+
+**Source verification done before writing any connector** (live GitHub API calls + raw
+file fetches, recorded in `docs/DATA_SOURCES.md`):
+- `open-telemetry/opentelemetry.io`: CC-BY-4.0 content license, 133MB — too large to
+  clone fully; verified `content/en/docs/concepts/` as a small, clean subset target.
+- `open-telemetry/opentelemetry-demo`: Apache-2.0, 62MB.
+- `kubernetes/website`: CC-BY-4.0, 579MB — verified `content/en/docs/concepts/overview/`
+  as a small subset target.
+- `danluu/post-mortems`: **no LICENSE file** — flagged explicitly and treated as
+  internal-indexing-only (one file ingested, not redistributed as a standalone copy).
+- `logpai/loghub`: custom in-repo research license (free use + attribution); verified
+  the repo ships small `*_2k.log` reproducible samples directly (e.g. `Linux/Linux_2k.log`,
+  216KB) — the full per-dataset archives are multi-GB and hosted externally on Zenodo,
+  confirmed out of scope for this subset.
+
+**What was built**: `core.models` gained `Document`/`DocumentMetadata` (+ `DocumentType`/
+`SourceType`); `core.errors` gained an `IngestionError` hierarchy
+(`ConnectorError`/`ConnectorTransientError`/`ConnectorAuthError`/`ConnectorRateLimitError`/
+`ConnectorNotFoundError`/`DocumentParsingError`); `core.config.Settings` gained
+`data_dir`/`github_token` (the latter a `SecretStr`, never logged). New `ingestion`
+package: `config.py` (YAML-loaded `SourceConfig`/`IngestionConfig`), three connectors
+(`LocalDirectoryConnector`, `GitRepositoryConnector` — shallow + cone-mode sparse git
+clone via subprocess, `GitHubApiConnector` — REST Contents API via `httpx`), four parsers
+(`MarkdownParser`, `HtmlParser` — stdlib `html.parser`, `SourceCodeParser`,
+`LogParser`/`TabularParser`) plus a catch-all `TextParser`, `hashing.py` (sha256 +
+in-run dedup), `manifest.py`/`checkpoint.py` (JSON persistence), `retry.py` (backoff +
+jitter, honors a rate limiter's exact retry-after), `rate_limit.py` (adaptive — reads
+GitHub's real `X-RateLimit-*` headers), `report.py` (structured `IngestionReport`), and
+`pipeline.py` tying it together with bounded concurrency (`asyncio.Semaphore`).
+`agentforge ingest {list-sources,run,stats}` added to the CLI. `pyyaml` and `httpx`
+(promoted from dev-only) added as direct runtime dependencies.
+
+**Design decision, found during implementation, not in the original plan**: the plan's
+`SourceConnector`/`DocumentParser` protocols were going to live in `core.protocols`, but
+putting them there would make `core` depend on `ingestion`'s `SourceItem`/`FetchedItem`
+value objects — violating `core`'s own "no deps on other packages" rule from
+`ARCHITECTURE.md` §3. Fixed by keeping those protocols inside `ingestion` itself (only
+`Document`/`DocumentMetadata` cross into `core`, since only those are needed by later
+phases) — noted here since it's a real correction to the approved plan, not silently
+diverging from it.
+
+**Actual verification results** (all run for real this session):
+
+| Check | Result |
+|---|---|
+| `ruff check` / `format --check` | Pass, after fixing real line-length violations and letting `ruff format` apply its own (cosmetic) fixes |
+| `mypy --strict src` | Pass, after fixing one real type-inference failure (a lambda with a default-arg capture in `pipeline.py`, replaced with a named async closure) |
+| Unit tests | **116 passed**, 0 failed (connectors tested against a real local git repo created via `git init`/`commit`, and against `httpx.MockTransport` for the GitHub API including real 404/403-rate-limit/`X-RateLimit-*` response shapes; parsers tested against both valid and deliberately malformed input; pipeline tested for duplicate ingestion, incremental updates, malformed documents, and connector failures, per the request) |
+| `agentforge ingest run` against all five **live** sources | **Pass — 55 documents ingested, ~11MB on disk (`data/raw` + `data/processed`), 0 failures.** Per-source: `otel-io-concepts` 20 docs/4.6MB, `otel-demo-docs-and-email-service` 10 docs/884KB, `k8s-docs-concepts-overview` 20 docs/3.9MB, `danluu-post-mortems` 1 doc/96KB, `loghub-linux-sample` 4 docs/548KB. Elapsed time per source ranged ~0.6s (single-file GitHub API fetch) to ~2.1s (sparse git clone); full five-source run ≈ 7s |
+| Second `ingest run --all` (incremental sync) | **Pass** — every source reported `items_parsed: 0`, 100% `items_skipped_unchanged`; the two `github_api` sources made **zero** HTTP requests (confirmed via request logging) because their blob-sha change tokens matched before any fetch; the three `git_repository` sources still did a cheap local disk read for root-level loose files (a known, documented limitation — their blob-sha fast path is scoped to the configured sparse directories, not root files) but correctly detected them as unchanged via the content-hash fallback |
+| Integration test suite (`pytest -m integration`) | **10 passed** in 13.4s against the live sources — the same behavior verified manually above, now covered by an automated, re-runnable test |
+| `agentforge ingest stats` | Ran for real against `otel-io-concepts`; correctly reported manifest document counts by type and the latest `IngestionReport` |
+
+**Real bug found and fixed mid-session**: the `otel-demo-docs-and-email-service` source's
+initial config assumed the `email` service was Python (`include_globs: ["*.py", ...]`)
+and used a literal `"Dockerfile"` glob. The first real run against the live repo showed
+this was wrong on both counts — `fnmatch.fnmatch` requires a full-string match, so
+`"Dockerfile"` never matches a nested `src/email/Dockerfile` path, and the service turned
+out to be Ruby (`email_server.rb`, `Gemfile`), not Python — so the first run silently
+captured only docs, zero source code, from a source whose whole point was to demonstrate
+source-code ingestion. Caught by inspecting the actual manifest contents after the run
+(not assumed correct from a "0 failures" report alone), fixed in
+`configs/ingestion/sources.yaml` (`*.rb`, `*Gemfile*`, `*Dockerfile` — glob-prefixed for
+nested paths), and re-run clean: `src/email/email_server.rb` and `src/email/Dockerfile`
+now correctly ingested as `source_code`. This is exactly why "0 failures" in a report is
+necessary but not sufficient evidence of correctness — the actual content was checked.
+
+**Limitations / honestly reported**:
+
+- `danluu/post-mortems` has no declared license; ingested for internal use only, not
+  redistributed, per `docs/DATA_SOURCES.md`.
+- The `GitHubApiConnector`'s directory listing is one level deep (no recursion into
+  subdirectories) — sufficient for the two sources configured this phase, documented as
+  a real scope limit, not silently assumed away.
+- Root-level loose files in `git_repository`-sourced documents don't get the blob-sha
+  fast-path skip (scoped to configured sparse paths only) — they're still correctly
+  deduplicated via content hash, just with one extra local disk read per run; noted in
+  `git_repository.py`'s connector and here, not fixed this phase (real but minor).
+- One pre-existing warning carries over from Phase 0: `StarletteDeprecationWarning`
+  recommending `httpx2` over `httpx` for `starlette.testclient` — still not acted on.
+- No GitHub token was used for this session's real runs; all requests stayed well under
+  the unauthenticated 60/hour limit (confirmed by the request counts in the table above).
+  `GITHUB_TOKEN` support exists and is documented but unexercised this session.
