@@ -251,3 +251,91 @@ tests instead, and that gap is stated explicitly rather than assumed away.
 - Overlap can echo a few trailing tokens of a preceding fenced code block into the
   next chunk at small `target_tokens` values — the code block itself is never split,
   only its tail is echoed; observed and documented, not hidden.
+
+## 2026-11-30 — Phase 5: Embeddings & hybrid RAG
+
+**Pre-implementation spike** (via `uv run --with`, nothing added to the project until
+verified): confirmed `qdrant-client` 1.20.0's embedded-local mode works fully offline
+(created a collection, upserted, queried — no server needed), and `fastembed` 0.9.1
+(ONNX-based, no `torch`) produces real dense embeddings (`BAAI/bge-small-en-v1.5`,
+384-dim), real BM25-compatible sparse embeddings (`Qdrant/bm25`), and real cross-encoder
+reranking (`Xenova/ms-marco-MiniLM-L-6-v2`, correctly scoring a relevant sentence above an
+irrelevant one) before committing to either as a dependency.
+
+**What was built**: `core.models.RetrievedChunk` (a Phase 0 sketch, never implemented)
+replaced by a real `RetrievalResult` with full provenance/scores/metadata;
+`core.protocols.Retriever`/`Reranker`/`Planner` signatures updated to match (safe — nothing
+implemented them yet). New `ingestion/embedding/` package: `providers.py` (local dense/
+sparse/cross-encoder via `fastembed`, plus an implemented-but-untested
+`HostedEmbeddingProvider`), `cache.py` (sqlite, keyed by content-hash+model), `indexer.py`
+(batch + incremental indexing), `manifest.py` (incremental state + index version
+tracking), `qdrant_schema.py` (shared collection/point-id schema), `selection.py` (which
+Phase 4 chunks get indexed — each document's default strategy, plus `parent_child`
+separately). New `retrieval/` package: `dense.py`, `sparse.py`, `hybrid.py` (client-side
+Reciprocal Rank Fusion, reused by decomposition/multi-hop), `filtered.py`,
+`reranking.py`, `parent_child.py`, `query_decomposition.py` (rule-based — see
+limitations), `multi_hop.py` (rule-based, bounded by `max_hops`), `context_assembler.py`,
+`evaluation.py` (Recall@K/MRR/nDCG), `factory.py` (wires the full stack once for CLI/
+tests). CLI gained `kb {index,query,benchmark}`. New hand-verified eval set
+(`configs/eval/retrieval_queries.yaml`, 20 queries, every `relevant_chunk_ids` entry
+checked against real chunk content before being recorded — never LLM-generated).
+
+**Two real bugs found and fixed while testing, not assumed correct from the happy path**:
+1. **Indexer correctness bug**: the first version skipped the Qdrant *upsert* itself for
+   any chunk the on-disk manifest already marked unchanged — correct only if the manifest
+   and the specific Qdrant store are always the same pair. Verified the failure for real:
+   pointed the indexer at a **fresh, empty** Qdrant store while reusing an old manifest —
+   0 of the "unchanged" chunks ended up in the new store. Fixed by decoupling the two
+   concerns (always upsert — cheap/idempotent; only skip the expensive embed call on a
+   cache hit) and added a regression test that reproduces the exact scenario.
+2. **Intra-batch duplicate-content re-embedding**: two chunks with byte-identical content
+   in the same batch both missed the persisted cache (neither was in it yet) and each
+   triggered a real embed call. Fixed by deduplicating by content hash within a batch
+   before embedding.
+
+**A third real finding, infra-level**: running against the Phase 0-pinned
+`qdrant/qdrant:v1.11.0` produced a real client/server version-compatibility warning
+(`qdrant-client` is 1.20.0). Fixed by bumping the compose image to `v1.20.2` (matching
+major.minor) — verified the warning disappears and a stale on-disk volume from the old
+version's storage format needed clearing (a real, expected Qdrant-side migration
+incompatibility, not an AgentForge bug) before the new version would start.
+
+**Actual verification results** (all run for real this session):
+
+| Check | Result |
+|---|---|
+| `ruff check`/`format --check`, `mypy --strict` | Pass |
+| Unit tests | **291 passed** project-wide (102 new: 36 embedding, 66 retrieval), 0 failed — covering empty indexes, irrelevant queries (including via the real eval set's 2 deliberately-nonsensical queries), metadata filters, and duplicate documents/content, per the request |
+| Integration tests | **12 passed** (10 existing ingestion + 2 new) — real `fastembed` model inference (not fakes) confirmed indexing/retrieval and correct cross-encoder relevance scoring |
+| `agentforge kb index --all` against real Phase 1/4 chunks | **Pass** — 1,246 chunks across 5 sources, 0 errors, both against an embedded-local store and the real Qdrant server, with identical results |
+| `agentforge kb benchmark --k 5` against the 20-query hand-verified set | **Pass** — full dense/sparse/hybrid/reranked/decomposition/multi-hop comparison; real numbers in `docs/RETRIEVAL_ANALYSIS.md`, reproduced identically (to 3 decimal places) against both the embedded-local store and the real server |
+
+**Key real findings** (full detail + numbers in `docs/RETRIEVAL_ANALYSIS.md`): reranking
+won on every metric (Recall@5 0.850, MRR 0.742, nDCG@5 0.766) at ~100-200x the latency
+cost (1.1s p50 vs. 5-20ms); **hybrid RRF did not outperform dense-only on MRR/nDCG** on
+this corpus (0.597 vs. 0.708 MRR) — sparse/BM25 alone was the weakest single signal
+(0.525 MRR) on this prose-heavy technical-docs corpus, and naive RRF fusion let its
+noisier top results pull some genuinely-relevant dense hits down in the fused ranking;
+reported as the real, measured result, not the "hybrid is always better" outcome that
+might have been assumed. Cold-embedding indexing throughput was 7.8-8.4 chunks/sec (real
+CPU model inference); warm (cache-hit) throughput was 970-2,984 chunks/sec — the ~300x
+gap is the actual point of the embedding cache.
+
+**Limitations / honestly reported**:
+
+- Query decomposition and multi-hop are rule-based (conjunction/punctuation splitting;
+  capitalized/snake_case follow-up terms), not LLM-based — this codebase has no
+  `ModelProvider` yet. Multi-hop's Recall@5 (0.775) was in fact the lowest of all six
+  strategies on this eval set, consistent with that real limitation.
+- `HostedEmbeddingProvider` is implemented but untested against a live API (no hosted
+  embedding API key was available this session).
+- `ParentChildRetriever` covers only markdown/HTML/Python parents, inherited directly
+  from Phase 4 chunking's own scope limit — not extended this phase.
+- Qdrant's own on-disk/server storage size wasn't separately measured (only the 2.9MB
+  `data/index/` embedding-cache/manifest/version files were).
+- The 20-query eval set is small enough to show a real, reproducible signal (confirmed
+  identical across two different Qdrant backends) but not enough to claim statistical
+  significance between closely-scored strategies.
+- `httpx`'s request-level logging is verbose against a real Qdrant server, requiring
+  ANSI-code stripping to parse piped CLI output as clean JSON — a real rough edge hit
+  while testing, not yet cleaned up.

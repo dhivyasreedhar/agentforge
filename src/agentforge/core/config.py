@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     github_token: SecretStr | None = None
 
+    # Retrieval (Phase 5). hosted_embedding_* are optional — a local open-weight
+    # model (fastembed) is the default and requires neither; set both only to use
+    # an OpenAI-Embeddings-API-compatible hosted provider instead.
+    hosted_embedding_base_url: AnyUrl | None = None
+    hosted_embedding_api_key: SecretStr | None = None
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -25,7 +25,7 @@ See `docs/progress-log.md`'s Phase 4 entry for the full reasoning.
 | 2 | OTel Demo environment + minimal tool-using agent | Not started |
 | 3 | Multi-step reasoning + universal tool registry | Not started |
 | 4 | Document processing & chunking | **Done** |
-| 5 | Embeddings & hybrid RAG | Not started |
+| 5 | Embeddings & hybrid RAG | **Done** |
 | 6 | DAG planning & dynamic replanning | Not started |
 | 7 | Persistent memory & context management | Not started |
 | 8 | Multi-model gateway | Not started |
@@ -162,16 +162,43 @@ No embeddings, no vector store, no agent reasoning — deferred to Phase 5.
 
 ### Phase 5 — Embeddings & hybrid RAG
 
-**Scope**: Build on Phase 4's chunks (not re-chunking from scratch): embed them into
-Qdrant, index the lexical half into Postgres `tsvector`, build hybrid retrieval (dense +
-lexical + reranker), plus multi-hop query decomposition for questions that need more
-than one retrieval round.
+**Scope**: Build on Phase 4's chunks (not re-chunking from scratch): a local open-weight
+embedding provider (`fastembed`, ONNX-based) + an optional hosted-API provider; Qdrant
+indexing with incremental updates, embedding caching, and index version tracking; eight
+retrieval strategies (dense, sparse/BM25, hybrid via RRF, metadata-filtered, cross-
+encoder reranking, parent-child, query decomposition, bounded multi-hop); a token-
+budgeted context assembler with redundancy removal and citation preservation; Recall@K/
+MRR/nDCG evaluation against a hand-verified query set.
 
-**Exit criteria**: the Phase 4 chunk set is embedded and retrievable; a retrieval test
-demonstrates hybrid (dense+lexical) results outperforming either alone on a small
-hand-labeled query set (reported honestly — including if it doesn't).
+**Design deviation from the original sketch above, decided during implementation**: the
+"lexical half into Postgres `tsvector`" idea from this doc's original draft was replaced
+with a Qdrant-native sparse (BM25-compatible) vector instead — this is what the Phase 5
+request actually specified ("implement a BM25-compatible sparse retrieval backend" via
+Qdrant), and it avoids introducing Postgres as new infra for a capability Qdrant's named
+sparse vectors already provide natively. No Postgres was added this phase.
 
-**Infra introduced**: Qdrant.
+**Exit criteria — met, with real numbers**:
+- All five Phase 1/4 sources' chunks (1,246 total) indexed into Qdrant for real, both
+  against an embedded-local store and a real `qdrant/qdrant:v1.20.2` server via
+  docker-compose — identical retrieval results from both.
+- A 20-query hand-verified benchmark (`configs/eval/retrieval_queries.yaml`) compared
+  dense/sparse/hybrid/reranked/decomposition/multi-hop for real: reranking won on every
+  metric (Recall@5 0.850, MRR 0.742, nDCG@5 0.766) at ~100-200x the latency cost; hybrid
+  RRF did **not** outperform dense-only on MRR/nDCG on this corpus — a real, reported
+  finding, not the "hybrid is always better" result that might have been assumed.
+  Full results and analysis in `docs/RETRIEVAL_ANALYSIS.md`.
+- 102 new unit tests (291 total project-wide) against a real embedded-local Qdrant +
+  fake embedders, covering empty indexes, irrelevant queries, metadata filters, and
+  duplicate documents/content, plus 2 new integration tests against real `fastembed`
+  models — all passing.
+- Two real bugs found and fixed while testing: an indexer correctness bug (manifest-
+  based "skip unchanged" also skipped the Qdrant upsert, silently dropping chunks when
+  pointed at a different Qdrant store) and an intra-batch duplicate-content
+  re-embedding inefficiency. Both detailed in `docs/RETRIEVAL_ANALYSIS.md`.
+- `ruff check`/`format --check` and `mypy --strict` clean.
+
+**Infra introduced**: Qdrant (docker-compose, bumped from the Phase 0 placeholder pin
+`v1.11.0` to `v1.20.2` to match the `qdrant-client` library version actually used).
 
 ### Phase 6 — DAG planning & dynamic replanning
 

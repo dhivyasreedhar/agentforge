@@ -22,7 +22,7 @@ from agentforge.core.models import (
     MetricResult,
     Plan,
     PlanNode,
-    RetrievedChunk,
+    RetrievalResult,
     SemanticFact,
     StepBudget,
     TokenUsage,
@@ -64,13 +64,23 @@ class _FakeTool:
 
 
 class _FakeRetriever:
-    async def retrieve(self, query: str, k: int) -> list[RetrievedChunk]:
-        return [RetrievedChunk(chunk_id="c1", source="fake", text=query)][:k]
+    async def retrieve(self, query: str, k: int) -> list[RetrievalResult]:
+        return [
+            RetrievalResult(
+                chunk_id="c1",
+                document_id="d1",
+                content=query,
+                source_location="fake://d1",
+                document_type="text",
+                retrieval_rank=0,
+                strategy="dense",
+            )
+        ][:k]
 
 
 class _FakeReranker:
-    async def rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
-        return sorted(chunks, key=lambda c: c.chunk_id)
+    async def rerank(self, query: str, results: list[RetrievalResult]) -> list[RetrievalResult]:
+        return sorted(results, key=lambda r: r.chunk_id)
 
 
 class _FakeMemoryStore:
@@ -89,10 +99,10 @@ class _FakeMemoryStore:
 
 
 class _FakePlanner:
-    async def plan(self, goal: str, evidence: list[RetrievedChunk]) -> Plan:
+    async def plan(self, goal: str, evidence: list[RetrievalResult]) -> Plan:
         return Plan(nodes=[PlanNode(node_id="n1", goal=goal)])
 
-    async def replan(self, plan: Plan, new_evidence: list[RetrievedChunk]) -> Plan:
+    async def replan(self, plan: Plan, new_evidence: list[RetrievalResult]) -> Plan:
         return plan
 
 

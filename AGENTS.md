@@ -4,8 +4,7 @@ A model-agnostic framework for building, running, and evaluating autonomous LLM
 agents (reference application: incident investigation against the OpenTelemetry
 Demo; research contribution: adaptive budget-aware agent execution). See
 `README.md` for setup and `docs/ARCHITECTURE.md` / `docs/ROADMAP.md` for design and
-current status — status is Phase 4 (document processing & chunking) done, as of this
-writing.
+current status — status is Phase 5 (embeddings & hybrid RAG) done, as of this writing.
 
 ## Working in this repo
 
@@ -19,7 +18,10 @@ writing.
   `README.md` for the full list.
 - `src/agentforge/core` is the only package other subpackages may depend on;
   subpackages don't depend on each other directly, only through `core`'s typed
-  `Protocol` interfaces. See `docs/ARCHITECTURE.md` Section 3.
+  `Protocol` interfaces. See `docs/ARCHITECTURE.md` Section 3. One narrow, documented
+  exception: `retrieval/` imports Qdrant collection/point-id constants from
+  `ingestion/embedding/qdrant_schema.py` (both sides must agree on the same schema —
+  infrastructure identity, not a swappable implementation) — see that file's docstring.
 - Don't add dependencies, abstractions, or infrastructure (new DB clients, new
   frameworks) ahead of the phase that actually uses them — this project is
   deliberately built incrementally; see `docs/adr/` for the recorded decisions on

@@ -3,10 +3,12 @@ and ADR 0001 for why these are `typing.Protocol` (structural typing) rather than
 a new model provider, tool, or planner implementation never has to inherit from an
 AgentForge base class, only to match a shape.
 
-No concrete implementation of any of these exists yet — that starts in Phase 1 and
-later. Defining the interface now, with no implementation, is not a placeholder: a
-`Protocol` makes no claim about behavior, only about shape, so there is nothing here
-that could be mistaken for working functionality.
+Most of these have no concrete implementation yet — defining the interface with no
+implementation is not a placeholder: a `Protocol` makes no claim about behavior, only
+about shape, so there is nothing here that could be mistaken for working
+functionality. `Retriever` and `Reranker` are the exception as of Phase 5: real
+implementations now live in `agentforge.retrieval` (dense/sparse/hybrid/filtered/
+reranking/parent-child/query-decomposition/multi-hop).
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from agentforge.core.models import (
     MetricResult,
     Plan,
     PlanNode,
-    RetrievedChunk,
+    RetrievalResult,
     SemanticFact,
     StepBudget,
     TokenUsage,
@@ -34,7 +36,7 @@ from agentforge.core.models import (
 @runtime_checkable
 class ModelProvider(Protocol):
     """A frontier or open-weight model backend. Every `complete` call must return
-    usage/cost/latency on the response — the Budget Controller (Phase 9's research
+    usage/cost/latency on the response — the Budget Controller (Phase 11's research
     contribution) depends on this data existing for every call, not bolted on later.
     """
 
@@ -54,16 +56,21 @@ class Tool(Protocol):
 
 @runtime_checkable
 class Retriever(Protocol):
-    """Dense/lexical retrieval over ingested content."""
+    """Dense/sparse/hybrid retrieval over indexed content. Real implementations:
+    `agentforge.retrieval.{dense,sparse,hybrid,filtered,parent_child,
+    query_decomposition,multi_hop}`.
+    """
 
-    async def retrieve(self, query: str, k: int) -> list[RetrievedChunk]: ...
+    async def retrieve(self, query: str, k: int) -> list[RetrievalResult]: ...
 
 
 @runtime_checkable
 class Reranker(Protocol):
-    """Reranks retrieved chunks against a query."""
+    """Reranks retrieved results against a query. Real implementation:
+    `agentforge.retrieval.reranking.CrossEncoderReranker`.
+    """
 
-    async def rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]: ...
+    async def rerank(self, query: str, results: list[RetrievalResult]) -> list[RetrievalResult]: ...
 
 
 @runtime_checkable
@@ -81,16 +88,16 @@ class MemoryStore(Protocol):
 class Planner(Protocol):
     """Builds and revises an investigation's plan DAG."""
 
-    async def plan(self, goal: str, evidence: list[RetrievedChunk]) -> Plan: ...
+    async def plan(self, goal: str, evidence: list[RetrievalResult]) -> Plan: ...
 
-    async def replan(self, plan: Plan, new_evidence: list[RetrievedChunk]) -> Plan: ...
+    async def replan(self, plan: Plan, new_evidence: list[RetrievalResult]) -> Plan: ...
 
 
 @runtime_checkable
 class BudgetController(Protocol):
     """Allocates and tracks budget across an investigation's plan nodes. This is
     where the project's original research contribution (adaptive budget-aware
-    execution, docs/RESEARCH_PLAN.md) lives, once implemented in Phase 9.
+    execution, docs/RESEARCH_PLAN.md) lives, once implemented in Phase 11.
     """
 
     async def allocate(self, run: InvestigationRun, node: PlanNode) -> StepBudget: ...

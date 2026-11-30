@@ -1,7 +1,8 @@
 """Minimal CLI entry point: `agentforge version`, `agentforge healthcheck`,
 `agentforge ingest {list-sources,run,stats}` for the Phase 1 ingestion pipeline,
-and `agentforge chunks {list-strategies,run,analyze}` for the Phase 4 chunking
-subsystem.
+`agentforge chunks {list-strategies,run,analyze}` for the Phase 4 chunking
+subsystem, and `agentforge kb {index,query,benchmark}` for the Phase 5 retrieval
+infrastructure.
 """
 
 from __future__ import annotations
@@ -9,22 +10,38 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import resource
 import sys
+import time
 from pathlib import Path
 
 from agentforge import __version__
 from agentforge.core.config import Settings, get_settings
 from agentforge.core.health import timed_check_health
 from agentforge.core.logging import configure_logging
+from agentforge.core.models import RetrievalResult
+from agentforge.core.protocols import Retriever
 from agentforge.ingestion.chunking.analysis import analyze_run, discover_runs
 from agentforge.ingestion.chunking.pipeline import ChunkingPipeline
 from agentforge.ingestion.chunking.registry import ALL_STRATEGY_NAMES
 from agentforge.ingestion.config import IngestionConfig, SourceConfig, load_ingestion_config
+from agentforge.ingestion.embedding.cache import EmbeddingCache
+from agentforge.ingestion.embedding.indexer import Indexer
+from agentforge.ingestion.embedding.providers import (
+    LocalDenseEmbeddingProvider,
+    LocalSparseEmbeddingProvider,
+)
+from agentforge.ingestion.embedding.qdrant_schema import get_async_qdrant_client, get_qdrant_client
+from agentforge.ingestion.embedding.selection import list_ingested_sources, select_default_chunks
 from agentforge.ingestion.manifest import IngestionManifest
 from agentforge.ingestion.pipeline import IngestionPipeline
 from agentforge.ingestion.report import IngestionReport
+from agentforge.retrieval.evaluation import EvalQuery, build_eval_report, load_eval_queries
+from agentforge.retrieval.factory import build_retrieval_stack
 
 DEFAULT_INGESTION_CONFIG = Path("configs/ingestion/sources.yaml")
+DEFAULT_EVAL_CONFIG = Path("configs/eval/retrieval_queries.yaml")
+_KB_STRATEGIES = ("dense", "sparse", "hybrid", "reranked", "query_decomposition", "multi_hop")
 
 
 def _cmd_version(_args: argparse.Namespace) -> int:
@@ -139,6 +156,129 @@ def _cmd_chunks_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def _peak_memory_mb() -> float:
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024
+
+
+def _cmd_kb_index(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    configure_logging(settings)
+    sources = list_ingested_sources(settings) if args.all else [args.source]
+
+    client = get_qdrant_client(settings, local_path=args.qdrant_path)
+    dense = LocalDenseEmbeddingProvider()
+    sparse = LocalSparseEmbeddingProvider()
+    cache = EmbeddingCache(settings.data_dir / "index" / "embedding_cache.db")
+    indexer = Indexer(
+        client=client,
+        dense_provider=dense,
+        sparse_provider=sparse,
+        cache=cache,
+        index_dir=settings.data_dir / "index",
+    )
+
+    reports = {}
+    for source in sources:
+        chunks = select_default_chunks(source, settings)
+        reports[source] = asyncio.run(indexer.index(chunks)).model_dump(mode="json")
+
+    client.close()
+    cache.close()
+    print(json.dumps(reports, indent=2))
+    return 1 if any(r["errors"] for r in reports.values()) else 0
+
+
+def _cmd_kb_query(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    configure_logging(settings)
+
+    async def _run() -> list[dict[str, object]]:
+        client = get_async_qdrant_client(settings, local_path=args.qdrant_path)
+        stack = build_retrieval_stack(client=client)
+        try:
+            if args.strategy == "dense":
+                results = await stack.dense.retrieve(args.query, args.k)
+            elif args.strategy == "sparse":
+                results = await stack.sparse.retrieve(args.query, args.k)
+            elif args.strategy == "hybrid":
+                results = await stack.hybrid.retrieve(args.query, args.k)
+            elif args.strategy == "reranked":
+                results = await stack.reranked.retrieve(args.query, args.k)
+            elif args.strategy == "parent_child":
+                results = await stack.parent_child_for(args.source, settings).retrieve(
+                    args.query, args.k
+                )
+            elif args.strategy == "query_decomposition":
+                results = await stack.query_decomposition.retrieve(args.query, args.k)
+            else:
+                results = await stack.multi_hop.retrieve(args.query, args.k)
+            return [r.model_dump(mode="json") for r in results]
+        finally:
+            await stack.aclose()
+
+    results = asyncio.run(_run())
+    print(json.dumps(results, indent=2))
+    return 0
+
+
+def _cmd_kb_benchmark(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    configure_logging(settings)
+    query_set = load_eval_queries(Path(args.eval_config))
+    queries = query_set.for_source(args.source) if args.source else query_set.queries
+    if not queries:
+        print(json.dumps({"error": "no eval queries match the given source"}, indent=2))
+        return 1
+
+    async def _run() -> dict[str, dict[str, object]]:
+        client = get_async_qdrant_client(settings, local_path=args.qdrant_path)
+        stack = build_retrieval_stack(client=client)
+        try:
+            retrievers: dict[str, Retriever] = {
+                "dense": stack.dense,
+                "sparse": stack.sparse,
+                "hybrid": stack.hybrid,
+                "reranked": stack.reranked,
+                "query_decomposition": stack.query_decomposition,
+                "multi_hop": stack.multi_hop,
+            }
+            reports: dict[str, dict[str, object]] = {}
+            for strategy_name in _KB_STRATEGIES:
+                retriever = retrievers[strategy_name]
+                per_query: list[tuple[EvalQuery, list[RetrievalResult], float]] = []
+                for query in queries:
+                    start = time.monotonic()
+                    results = await retriever.retrieve(query.query, args.k)
+                    latency_ms = (time.monotonic() - start) * 1000
+                    per_query.append((query, results, latency_ms))
+
+                report = build_eval_report(
+                    strategy=strategy_name, k=args.k, per_query_results=per_query
+                )
+                reports[strategy_name] = report.model_dump(mode="json")
+            return reports
+        finally:
+            await stack.aclose()
+
+    start_wall = time.monotonic()
+    reports = asyncio.run(_run())
+    elapsed = time.monotonic() - start_wall
+
+    print(
+        json.dumps(
+            {
+                "queries_evaluated": len(queries),
+                "total_benchmark_seconds": round(elapsed, 3),
+                "peak_memory_mb": round(_peak_memory_mb(), 1),
+                "reports": reports,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agentforge", description="AgentForge CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -211,6 +351,46 @@ def build_parser() -> argparse.ArgumentParser:
     )
     chunks_analyze_parser.set_defaults(func=_cmd_chunks_analyze)
 
+    kb_parser = subparsers.add_parser("kb", help="retrieval knowledge base (Phase 5)")
+    kb_subparsers = kb_parser.add_subparsers(dest="kb_command", required=True)
+
+    kb_index_parser = kb_subparsers.add_parser(
+        "index", help="embed and index one or all ingested sources' default-strategy chunks"
+    )
+    kb_index_parser.add_argument(
+        "source", nargs="?", default=None, help="source name, or omit with --all"
+    )
+    kb_index_parser.add_argument("--all", action="store_true", help="index every ingested source")
+    kb_index_parser.add_argument(
+        "--qdrant-path",
+        default=None,
+        help="embedded local Qdrant path instead of QDRANT_URL (tests/offline use)",
+    )
+    kb_index_parser.set_defaults(func=_cmd_kb_index)
+
+    kb_query_parser = kb_subparsers.add_parser("query", help="run one query against the index")
+    kb_query_parser.add_argument("source", help="source name (used by parent_child only)")
+    kb_query_parser.add_argument("query", help="the query text")
+    kb_query_parser.add_argument(
+        "--strategy",
+        choices=(*_KB_STRATEGIES, "parent_child"),
+        default="hybrid",
+    )
+    kb_query_parser.add_argument("--k", type=int, default=10)
+    kb_query_parser.add_argument("--qdrant-path", default=None)
+    kb_query_parser.set_defaults(func=_cmd_kb_query)
+
+    kb_benchmark_parser = kb_subparsers.add_parser(
+        "benchmark", help="Recall@K/MRR/nDCG/latency across dense/sparse/hybrid/reranked etc."
+    )
+    kb_benchmark_parser.add_argument(
+        "source", nargs="?", default=None, help="limit to one source's eval queries"
+    )
+    kb_benchmark_parser.add_argument("--k", type=int, default=5)
+    kb_benchmark_parser.add_argument("--eval-config", default=str(DEFAULT_EVAL_CONFIG))
+    kb_benchmark_parser.add_argument("--qdrant-path", default=None)
+    kb_benchmark_parser.set_defaults(func=_cmd_kb_benchmark)
+
     return parser
 
 
@@ -224,6 +404,13 @@ def main(argv: list[str] | None = None) -> int:
         and args.source is None
     ):
         parser.error("ingest run requires either a source name or --all")
+    if (
+        getattr(args, "command", None) == "kb"
+        and getattr(args, "kb_command", None) == "index"
+        and not args.all
+        and args.source is None
+    ):
+        parser.error("kb index requires either a source name or --all")
     return int(args.func(args))
 
 

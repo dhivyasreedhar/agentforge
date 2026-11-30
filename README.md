@@ -5,13 +5,15 @@ agents. Its reference application is autonomous engineering-incident investigati
 against the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo).
 Its original research contribution is **adaptive, budget-aware agent execution**.
 
-**Status: Phase 4 (Document Processing & Chunking) done.** No agent, no embeddings, no
-model calls exist yet. What exists today: the project scaffold (Phase 0), a
-config-driven ingestion pipeline (Phase 1) that pulls real documents from five public
-sources, and a chunking subsystem (Phase 4) with five comparable chunking strategies
-(fixed-token, recursive, heading-aware, AST-aware, parent-child) turning those
-documents into retrieval-sized chunks. See `docs/ROADMAP.md` for what each later phase
-adds, and `docs/ARCHITECTURE.md` for the target design everything here builds toward.
+**Status: Phase 5 (Embeddings & Hybrid RAG) done.** No agent, no LLM model calls exist
+yet. What exists today: the project scaffold (Phase 0), a config-driven ingestion
+pipeline (Phase 1) pulling real documents from five public sources, a chunking subsystem
+(Phase 4) with five comparable strategies, and a retrieval infrastructure (Phase 5) —
+embeddings, Qdrant indexing, and eight retrieval strategies (dense, sparse, hybrid,
+filtered, reranked, parent-child, query decomposition, multi-hop) — turning those chunks
+into a queryable, benchmarked knowledge base. See `docs/ROADMAP.md` for what each later
+phase adds, and `docs/ARCHITECTURE.md` for the target design everything here builds
+toward.
 
 ## Setup
 
@@ -100,6 +102,29 @@ vendored `cl100k_base` vocabulary (`src/agentforge/ingestion/chunking/data/`,
 `tests/fixtures/sample_corpus/` and `tests/unit/ingestion/test_sample_corpus_chunking.py`
 for the no-network fixture corpus and end-to-end test this enables.
 
+## Retrieval knowledge base (Phase 5)
+
+Embeds and indexes whatever Phase 4 already chunked, into Qdrant, then exposes eight
+retrieval strategies plus a benchmark against a hand-verified query set. See
+`docs/RETRIEVAL_ANALYSIS.md` for real benchmark numbers, tradeoffs, and limitations.
+
+```bash
+make compose-up                           # starts Qdrant (and postgres/redis) locally
+export QDRANT_URL=http://localhost:6333
+uv run agentforge kb index --all           # embed + index every ingested source
+uv run agentforge kb query otel-io-concepts "What is sampling?" --strategy hybrid --k 5
+uv run agentforge kb benchmark --k 5       # Recall@K/MRR/nDCG across all strategies
+```
+
+Omit `QDRANT_URL` and pass `--qdrant-path /some/local/dir` to any `kb` command instead,
+to run against an embedded-local Qdrant store with no server at all. Embedding models
+(`fastembed`, ONNX-based — no `torch`) download to `~/.cache/huggingface` on first use,
+outside the repo; not vendored, unlike Phase 4's tokenizer, since they're 100MB+ each.
+
+Unit tests use deterministic fake embedders (zero network, zero real models — see
+`tests/fakes.py`); real-model tests are in `tests/integration/`, marked `integration`
+and skipped by default.
+
 ## API
 
 ```bash
@@ -109,9 +134,9 @@ curl localhost:8000/health
 ```
 
 `/health` reports `"not_configured"` for any of Postgres/Qdrant/Redis you haven't set
-a URL for, `"ok"`/`"unreachable"` for ones you have — see `.env.example`. These
-services are genuinely optional in this phase: nothing in the codebase queries them
-yet.
+a URL for, `"ok"`/`"unreachable"` for ones you have — see `.env.example`. Qdrant is now
+genuinely used (Phase 5's `kb` commands); Postgres/Redis remain unqueried by any code so
+far.
 
 ## Optional local infrastructure
 
@@ -129,11 +154,12 @@ be bumped deliberately, not left floating on `latest`.
 src/agentforge/
 ├── core/            # value objects, typed Protocol interfaces, errors, config, logging, health — implemented
 ├── api/             # FastAPI app (health/info only this phase) — implemented
-├── cli.py           # minimal CLI (version, healthcheck, ingest, chunks) — implemented
+├── cli.py           # minimal CLI (version, healthcheck, ingest, chunks, kb) — implemented
 ├── ingestion/       # connectors, parsers, pipeline, manifests/checkpoints/reports — implemented (Phase 1)
-│   └── chunking/    # 5 chunking strategies, tokenizer, pipeline, analysis — implemented (Phase 4)
+│   ├── chunking/    # 5 chunking strategies, tokenizer, pipeline, analysis — implemented (Phase 4)
+│   └── embedding/   # providers, cache, indexer, Qdrant schema — implemented (Phase 5)
+├── retrieval/       # 8 retrieval strategies, context assembler, evaluation — implemented (Phase 5)
 ├── agents/          # planning, orchestration, budget control — empty until Phase 2/6/11
-├── retrieval/       # hybrid dense+lexical retrieval — empty until Phase 5
 ├── memory/          # episodic/semantic/session memory — empty until Phase 3/7
 ├── tools/           # tool registry interfaces — empty until Phase 2/3
 ├── models/          # model provider gateway — empty until Phase 2/8
@@ -155,6 +181,8 @@ responsibility — no placeholder classes or unused abstractions.
   the eventual investigation agent's telemetry sources, design-only)
 - `docs/CHUNKING_ANALYSIS.md` — Phase 4's real chunking-strategy comparison, limitations,
   and tradeoffs
+- `docs/RETRIEVAL_ANALYSIS.md` — Phase 5's real retrieval benchmark results, bugs found
+  and fixed, and tradeoffs
 - `docs/adr/` — architecture decision records
 - `docs/progress-log.md` — dated, append-only record of what's actually been done
 

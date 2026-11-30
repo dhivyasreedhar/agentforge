@@ -65,15 +65,46 @@ class Budget(BaseModel):
         )
 
 
-class RetrievedChunk(BaseModel):
-    """A single chunk returned by retrieval, with whichever scores applied to it."""
+RetrievalStrategy = Literal[
+    "dense",
+    "sparse",
+    "hybrid_rrf",
+    "filtered",
+    "reranked",
+    "parent_child",
+    "query_decomposition",
+    "multi_hop",
+]
+
+
+class RetrievalResult(BaseModel):
+    """A single piece of evidence returned by retrieval, with full provenance and
+    whatever scores the strategy that produced it actually computed. Replaces the
+    Phase 0 design sketch `RetrievedChunk` (never implemented) now that retrieval is
+    real — see docs/ROADMAP.md Phase 5 and ADR 0001.
+    """
 
     chunk_id: str
-    source: str
-    text: str
+    document_id: str
+    content: str
+    source_location: str
+    source_revision: str | None = None
+    document_type: DocumentType
+    heading_context: list[str] = Field(default_factory=list)
     dense_score: float | None = None
-    lexical_score: float | None = None
+    sparse_score: float | None = None
+    fused_score: float | None = None
     rerank_score: float | None = None
+    retrieval_rank: NonNegativeInt
+    strategy: RetrievalStrategy
+    hop: NonNegativeInt = 0
+    """0 for the first retrieval hop; >0 for follow-up hops in multi-hop retrieval."""
+    parent_chunk_id: str | None = None
+    """Set when this result's underlying chunk has a parent (parent-child chunking)."""
+    expanded_from_child_id: str | None = None
+    """Set by `ParentChildRetriever` when the matched child's *parent* was returned
+    instead of the child itself — the child id that actually matched the query.
+    """
 
 
 class ToolResult(BaseModel):

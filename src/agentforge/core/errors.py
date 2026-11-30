@@ -34,6 +34,10 @@ class RetrievalError(AgentForgeError):
     """A retrieval step failed."""
 
 
+class RetrievalTimeoutError(RetrievalError):
+    """A retrieval call did not complete within its configured timeout."""
+
+
 class PlanningError(AgentForgeError):
     """The planner could not produce or revise a valid plan."""
 
