@@ -133,7 +133,7 @@ Walkthrough, by subsystem boundary crossed:
    Tools don't know about the Model Gateway).
 5. **Orchestration → Memory**: every node's result is appended to the episodic record
    immediately; distilled semantic facts are written once, at run end (not per node — this
-   is a deliberate simplification until Phase 8 defines distillation in detail).
+   is a deliberate simplification until Phase 9 defines distillation in detail).
 6. **Orchestration → PostgreSQL**: the checkpoint after every node (Section 6 of
    `ARCHITECTURE.md`) — both the append-only event and the `run_state` snapshot write.
 7. **Orchestration → Observability**: structured events at run and node granularity,

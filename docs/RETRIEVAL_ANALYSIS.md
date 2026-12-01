@@ -1,7 +1,7 @@
 # Retrieval Infrastructure: Analysis, Benchmarks, and Tradeoffs
 
 Every number in this document comes from actually running `agentforge kb index` and
-`agentforge kb benchmark` against the real chunks Phase 4 produced from the five sources
+`agentforge kb benchmark` against the real chunks Phase 6 produced from the five sources
 ingested in Phase 1, and against the hand-verified query set in
 `configs/eval/retrieval_queries.yaml`. Reproduce with:
 
@@ -46,7 +46,7 @@ uv run agentforge kb benchmark --k 5
 
 ## Real benchmark results
 
-Indexed all five Phase 1/4 sources' default-strategy chunks (1,246 chunks total) into one
+Indexed all five Phase 1/6 sources' default-strategy chunks (1,246 chunks total) into one
 Qdrant collection, then ran all 20 hand-verified queries against six strategies, `k=5`.
 Run twice — once against an embedded-local Qdrant store, once against a real
 `qdrant/qdrant:v1.20.2` server via `docker compose` — with consistent results:
@@ -159,7 +159,7 @@ flagged as unmeasured rather than estimated.
 - **`HostedEmbeddingProvider` is implemented but untested against a live API** — no
   hosted embedding API key was available in this environment this session.
 - **`ParentChildRetriever` only covers markdown/HTML and Python parents**, inherited
-  directly from Phase 4 chunking's own `parent_child` strategy scope — not extended this
+  directly from Phase 6 chunking's own `parent_child` strategy scope — not extended this
   phase.
 - **Qdrant collection disk usage wasn't separately measured.** `data/index/`'s 2.9MB
   covers the embedding cache/manifest/version file only, not Qdrant's own storage.

@@ -1,9 +1,10 @@
 """Minimal CLI entry point: `agentforge version`, `agentforge healthcheck`,
 `agentforge ingest {list-sources,run,stats}` for the Phase 1 ingestion pipeline,
-`agentforge chunks {list-strategies,run,analyze}` for the Phase 4 chunking
-subsystem, `agentforge kb {index,query,benchmark}` for the Phase 5 retrieval
-infrastructure, and `agentforge tools {list,inspect,run}` for the Phase 2 universal
-tool execution framework.
+`agentforge chunks {list-strategies,run,analyze}` for the Phase 5 chunking
+subsystem, `agentforge kb {index,query,benchmark}` for the Phase 6 retrieval
+infrastructure, `agentforge tools {list,inspect,run}` for the Phase 2 universal
+tool execution framework, and `agentforge models {list,inspect,run,compare}` for the
+Phase 3 model inference gateway.
 """
 
 from __future__ import annotations
@@ -18,13 +19,24 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
+
 from agentforge import __version__
 from agentforge.core.config import Settings, get_settings
-from agentforge.core.errors import ToolNotFoundError
+from agentforge.core.errors import ModelNotFoundError, ModelProviderError, ToolNotFoundError
 from agentforge.core.health import timed_check_health
 from agentforge.core.logging import configure_logging
-from agentforge.core.models import RetrievalResult, ToolExecutionTrace, ToolInvocation, ToolResult
-from agentforge.core.protocols import Retriever
+from agentforge.core.models import (
+    CompletionMessage,
+    CompletionRequest,
+    ModelToolSpec,
+    RetrievalResult,
+    StructuredOutputSpec,
+    ToolExecutionTrace,
+    ToolInvocation,
+    ToolResult,
+)
+from agentforge.core.protocols import ModelProvider, Retriever
 from agentforge.ingestion.chunking.analysis import analyze_run, discover_runs
 from agentforge.ingestion.chunking.pipeline import ChunkingPipeline
 from agentforge.ingestion.chunking.registry import ALL_STRATEGY_NAMES
@@ -42,12 +54,27 @@ from agentforge.ingestion.pipeline import IngestionPipeline
 from agentforge.ingestion.report import IngestionReport
 from agentforge.integrations.github_common import build_github_client
 from agentforge.integrations.registry_setup import build_default_registry
+from agentforge.models.capability_registry import ModelCapabilityRegistry
+from agentforge.models.comparison import (
+    ComparisonResult,
+    load_comparison_tasks,
+    run_comparison_suite,
+)
+from agentforge.models.gateway import ModelGateway
+from agentforge.models.providers.anthropic import AnthropicProvider, build_anthropic_client
+from agentforge.models.providers.local_openai_compatible import (
+    LocalOpenAICompatibleProvider,
+    build_local_model_client,
+)
+from agentforge.models.providers.openai import OpenAIProvider, build_openai_client
 from agentforge.retrieval.evaluation import EvalQuery, build_eval_report, load_eval_queries
 from agentforge.retrieval.factory import build_retrieval_stack
 from agentforge.tools.executor import ToolExecutor
 
 DEFAULT_INGESTION_CONFIG = Path("configs/ingestion/sources.yaml")
 DEFAULT_EVAL_CONFIG = Path("configs/eval/retrieval_queries.yaml")
+DEFAULT_MODEL_REGISTRY_CONFIG = Path("configs/models/registry.yaml")
+DEFAULT_MODEL_COMPARISON_CONFIG = Path("configs/eval/model_comparison_tasks.yaml")
 _KB_STRATEGIES = ("dense", "sparse", "hybrid", "reranked", "query_decomposition", "multi_hop")
 
 
@@ -348,6 +375,115 @@ def _cmd_tools_run(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+def _build_model_gateway(settings: Settings) -> tuple[ModelGateway, list[httpx.AsyncClient]]:
+    registry = ModelCapabilityRegistry.from_yaml(DEFAULT_MODEL_REGISTRY_CONFIG)
+    openai_client = build_openai_client(settings)
+    anthropic_client = build_anthropic_client(settings)
+    local_client = build_local_model_client(settings)
+    providers: dict[str, ModelProvider] = {
+        "openai": OpenAIProvider(client=openai_client, registry=registry),
+        "anthropic": AnthropicProvider(client=anthropic_client, registry=registry),
+        "local": LocalOpenAICompatibleProvider(client=local_client, registry=registry),
+    }
+    gateway = ModelGateway(providers, registry)
+    return gateway, [openai_client, anthropic_client, local_client]
+
+
+def _cmd_models_list(_args: argparse.Namespace) -> int:
+    registry = ModelCapabilityRegistry.from_yaml(DEFAULT_MODEL_REGISTRY_CONFIG)
+    models = sorted(registry.list_models(), key=lambda m: m.model_id)
+    print(json.dumps([m.model_dump(mode="json") for m in models], indent=2))
+    return 0
+
+
+def _cmd_models_inspect(args: argparse.Namespace) -> int:
+    registry = ModelCapabilityRegistry.from_yaml(DEFAULT_MODEL_REGISTRY_CONFIG)
+    try:
+        capabilities = registry.get(args.model_id)
+    except ModelNotFoundError as exc:
+        print(json.dumps({"error": str(exc)}, indent=2))
+        return 1
+    print(json.dumps(capabilities.model_dump(mode="json"), indent=2))
+    return 0
+
+
+async def _run_model(args: argparse.Namespace) -> dict[str, object]:
+    settings = get_settings()
+    gateway, clients = _build_model_gateway(settings)
+    try:
+        messages: list[CompletionMessage] = []
+        if args.system:
+            messages.append(CompletionMessage(role="system", content=args.system))
+        messages.append(CompletionMessage(role="user", content=args.message))
+        tools = (
+            [ModelToolSpec.model_validate(t) for t in json.loads(args.tools_json)]
+            if args.tools_json
+            else []
+        )
+        response_format = (
+            StructuredOutputSpec(json_schema=json.loads(args.json_schema))
+            if args.json_schema
+            else None
+        )
+        request = CompletionRequest(
+            messages=messages,
+            model_id=args.model_id,
+            max_tokens=args.max_tokens,
+            tools=tools,
+            response_format=response_format,
+        )
+        if args.stream:
+            chunks = [chunk.model_dump(mode="json") async for chunk in gateway.stream(request)]
+            return {"chunks": chunks}
+        response = await gateway.complete(request)
+        return {"response": response.model_dump(mode="json")}
+    finally:
+        for client in clients:
+            await client.aclose()
+
+
+def _cmd_models_run(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    configure_logging(settings)
+    try:
+        result = asyncio.run(_run_model(args))
+    except ModelProviderError as exc:
+        print(json.dumps({"error": str(exc)}, indent=2))
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+async def _run_compare(args: argparse.Namespace) -> dict[str, list[ComparisonResult]]:
+    settings = get_settings()
+    gateway, clients = _build_model_gateway(settings)
+    try:
+        registry = ModelCapabilityRegistry.from_yaml(DEFAULT_MODEL_REGISTRY_CONFIG)
+        tasks = load_comparison_tasks(Path(args.tasks_config))
+        model_ids = args.models or [m.model_id for m in registry.list_models()]
+        return {
+            model_id: await run_comparison_suite(gateway, model_id, tasks) for model_id in model_ids
+        }
+    finally:
+        for client in clients:
+            await client.aclose()
+
+
+def _cmd_models_compare(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    configure_logging(settings)
+    results = asyncio.run(_run_compare(args))
+    payload = {
+        model_id: [r.model_dump(mode="json") for r in model_results]
+        for model_id, model_results in results.items()
+    }
+    print(json.dumps(payload, indent=2))
+    any_errors = any(
+        r.error is not None for model_results in results.values() for r in model_results
+    )
+    return 1 if any_errors else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agentforge", description="AgentForge CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -482,6 +618,57 @@ def build_parser() -> argparse.ArgumentParser:
         "--approve", action="store_true", help="mark this invocation as pre-approved"
     )
     tools_run_parser.set_defaults(func=_cmd_tools_run)
+
+    models_parser = subparsers.add_parser(
+        "models", help="provider-independent model inference gateway (Phase 3)"
+    )
+    models_subparsers = models_parser.add_subparsers(dest="models_command", required=True)
+
+    models_list_parser = models_subparsers.add_parser(
+        "list", help="list every model in the capability registry"
+    )
+    models_list_parser.set_defaults(func=_cmd_models_list)
+
+    models_inspect_parser = models_subparsers.add_parser(
+        "inspect", help="show one model's full capability record"
+    )
+    models_inspect_parser.add_argument("model_id", help="model_id as it appears in the registry")
+    models_inspect_parser.set_defaults(func=_cmd_models_inspect)
+
+    models_run_parser = models_subparsers.add_parser(
+        "run", help="run one completion through the Gateway"
+    )
+    models_run_parser.add_argument("model_id", help="model_id as it appears in the registry")
+    models_run_parser.add_argument("message", help="the user message")
+    models_run_parser.add_argument("--system", default=None, help="an optional system message")
+    models_run_parser.add_argument("--max-tokens", dest="max_tokens", type=int, default=None)
+    models_run_parser.add_argument("--stream", action="store_true", help="stream the response")
+    models_run_parser.add_argument(
+        "--tools-json", dest="tools_json", default=None, help="JSON array of ModelToolSpec objects"
+    )
+    models_run_parser.add_argument(
+        "--json-schema",
+        dest="json_schema",
+        default=None,
+        help="JSON Schema to request structured output",
+    )
+    models_run_parser.set_defaults(func=_cmd_models_run)
+
+    models_compare_parser = models_subparsers.add_parser(
+        "compare", help="run the reproducible model-comparison task suite"
+    )
+    models_compare_parser.add_argument(
+        "--models",
+        nargs="*",
+        default=None,
+        help="model_ids to compare; omit for every registered model",
+    )
+    models_compare_parser.add_argument(
+        "--tasks-config",
+        default=str(DEFAULT_MODEL_COMPARISON_CONFIG),
+        help="path to the comparison tasks YAML",
+    )
+    models_compare_parser.set_defaults(func=_cmd_models_compare)
 
     return parser
 

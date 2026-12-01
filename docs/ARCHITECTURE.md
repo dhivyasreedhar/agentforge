@@ -285,7 +285,7 @@ requires touching the orchestration logic in `agents`.
 | **PostgreSQL** | System of record: `InvestigationRun`/DAG state, append-only `run_events` + `run_state` snapshot (Section 6), episodic memory transcript, model/tool call ledger (cost+latency+tokens — the data the research contribution measures against), evaluation results, ingestion lineage, lexical half of hybrid search via `tsvector` | Transactional integrity for run state is non-negotiable (a crashed run must resume consistently); a mature async driver (`asyncpg`) exists; `tsvector` gives "good enough" lexical search without adding Elasticsearch/OpenSearch as a second search system to operate |
 | **Qdrant** | Dense vector store: ingested chunk embeddings (source/docs/logs/traces) + semantic-memory facts | Needs payload-based filtering (e.g. "only chunks from cartservice") and hybrid dense+filter search at once; `pgvector` could do this at small scale, but the user specified Qdrant and it buys native support for this without Postgres extension management — revisit only if operational cost of running a second DB outweighs that benefit |
 | **Redis** | Ephemeral only: in-flight run scratchpad, per-resource (model/tool) concurrency and rate limiting via semaphores backed by Redis counters, pub/sub fan-out for live observability streaming to connected clients, short-TTL retrieval-query cache | Sub-millisecond access for hot ephemeral state; natural pub/sub primitive for SSE/WebSocket fan-out; keeping this data out of Postgres avoids write amplification on the system of record for data nobody needs after the run ends |
-| **Object storage (deferred)** | Raw ingested document/log blobs too large to duplicate into Postgres/Qdrant payloads | Not built in early phases — flagging it now so "we'll just put it in Postgres" doesn't become an unexamined default once ingestion volume grows; revisit in or after Phase 6 |
+| **Object storage (deferred)** | Raw ingested document/log blobs too large to duplicate into Postgres/Qdrant payloads | Not built in early phases — flagging it now so "we'll just put it in Postgres" doesn't become an unexamined default once ingestion volume grows; revisit in or after Phase 7 |
 
 ## 5. Asynchronous execution architecture
 
@@ -301,7 +301,7 @@ requires touching the orchestration logic in `agents`.
   for that step — runs via `loop.run_in_executor` against a process pool, not inline on the
   event loop. **Tradeoff**: hosted embedding/rerank APIs trade a per-call cost and network
   latency for zero local infra; a local model trades that away for GPU/CPU provisioning and
-  operational complexity. This decision is deferred to Phase 6, made with real documents
+  operational complexity. This decision is deferred to Phase 7, made with real documents
   rather than guessed now.
 - Long-running investigations run as background tasks. For the solo-engineer, low-
   concurrency stage this is FastAPI's `BackgroundTasks`; a real task queue (`arq` on Redis,
@@ -345,7 +345,7 @@ listed because "have an exception hierarchy" is not the same as "have a recovery
 | Error | Recovery |
 |---|---|
 | `ModelProviderError` (transient: rate limit) | Retry with bounded exponential backoff + jitter, then mark node `failed` |
-| `ModelProviderError.ContextLengthExceededError` | Not retried as-is — surfaced to context-management logic (Phase 8) to trim/summarize and retry once; if still too long, node fails |
+| `ModelProviderError.ContextLengthExceededError` | Not retried as-is — surfaced to context-management logic (Phase 9) to trim/summarize and retry once; if still too long, node fails |
 | `ToolExecutionError` (incl. timeout) | Retry with bounded backoff; after exhausting attempts, mark node `failed` and let the Planner decide whether to replan around the missing evidence |
 | `RetrievalError` | Retry once; on repeated failure, proceed with whatever evidence is already available rather than blocking the whole run, and flag the gap in the final report |
 | `PlanningError` | Not retried blindly — surfaced to the Orchestrator, which halts the run rather than guessing what to do next |
@@ -386,7 +386,7 @@ never papered over.
 | Test level | Target | Approach |
 |---|---|---|
 | Unit | Each subsystem in isolation | Tested against its `Protocol` using test-only fakes defined in the test module — never shipped as "real" implementations |
-| Integration | Ingestion, Retrieval, Memory, Orchestration against real infra | Run against **real** Postgres/Qdrant (and, from Phase 3, a real OTel Demo instance) via docker-compose, not mocks. **Tradeoff, stated explicitly**: mocking the database is exactly the kind of mock/real divergence that causes production-shaped bugs to hide; integration tests pay the cost of real infra to avoid that, and fakes stay confined to the unit level |
+| Integration | Ingestion, Retrieval, Memory, Orchestration against real infra | Run against **real** Postgres/Qdrant (and, from Phase 4, a real OTel Demo instance) via docker-compose, not mocks. **Tradeoff, stated explicitly**: mocking the database is exactly the kind of mock/real divergence that causes production-shaped bugs to hide; integration tests pay the cost of real infra to avoid that, and fakes stay confined to the unit level |
 | Contract | OTel Demo tool adapters | Tests against a running OTel Demo instance, marked `@pytest.mark.integration`, skipped by default, run explicitly — because they require the demo stack to be up |
 | Evaluation (golden scenario) | End-to-end investigation accuracy/cost/latency | Run on demand only, never on every commit — these call real models and cost real money; results feed `evaluation/` regression tracking, not CI gating |
 | Property-based | Budget Controller invariants | `spent_* ≤ total_*` always holds; allocations across concurrent nodes never sum above the remaining budget |

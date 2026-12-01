@@ -1,0 +1,85 @@
+# Reproducible model-comparison tasks (Phase 3's Model Gateway). Every task is scored
+# deterministically (exact match / substring / JSON-Schema validity / tool-name match)
+# — never LLM-graded, same convention as configs/eval/retrieval_queries.yaml. Covers
+# the four categories named in the request: instruction following, tool selection,
+# structured output, and grounded question answering.
+#
+# Reproduce: `uv run agentforge models compare --models llama3.2:3b`
+# (add `gpt-6.2-astra`/`claude-haiku-5-5` once real credentials are configured).
+
+tasks:
+  - task_id: instr01
+    category: instruction_following
+    messages:
+      - role: user
+        content: "Reply with exactly the single word PONG and nothing else."
+    check:
+      type: exact_match
+      expected: "PONG"
+
+  - task_id: instr02
+    category: instruction_following
+    messages:
+      - role: user
+        content: >
+          List exactly three primary colors, comma-separated, with no other words
+          and no trailing punctuation. Example format: red, green, blue
+    check:
+      type: comma_count
+      expected_count: 3
+
+  - task_id: tool01
+    category: tool_selection
+    messages:
+      - role: user
+        content: "What is the current stock price of AAPL? Use a tool to find out."
+    tools:
+      - name: get_weather
+        description: "Get the current weather for a city."
+        parameters:
+          type: object
+          properties:
+            city: { type: string }
+          required: ["city"]
+      - name: get_stock_price
+        description: "Get the current stock price for a ticker symbol."
+        parameters:
+          type: object
+          properties:
+            ticker: { type: string }
+          required: ["ticker"]
+    check:
+      type: tool_call_name
+      expected_tool: get_stock_price
+
+  - task_id: struct01
+    category: structured_output
+    messages:
+      - role: user
+        content: "Describe a person named Alice who is 30 years old, as structured data."
+    response_schema:
+      type: object
+      properties:
+        name: { type: string }
+        age: { type: integer }
+      required: ["name", "age"]
+    check:
+      type: schema_valid_and_field_match
+      expected_fields:
+        name: "Alice"
+        age: 30
+
+  - task_id: qa01
+    category: grounded_qa
+    messages:
+      - role: user
+        content: >
+          Passage: "The AgentForge project's local structured log sample was
+          downloaded from the loghub Linux dataset and contains 2,000 lines of
+          real authentication log entries from a production SSH server."
+
+          Question: Which dataset was the AgentForge local log sample downloaded
+          from? Answer in one short sentence, quoting the dataset name exactly.
+    check:
+      type: substring_match
+      expected_substring: "loghub"

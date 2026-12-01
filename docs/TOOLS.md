@@ -25,7 +25,7 @@ src/agentforge/tools/            # the generic, tool-agnostic engine
     └── database_query.py
 
 src/agentforge/integrations/     # concrete, pre-registered tools built on the adapters
-├── knowledge_retrieval.py       # wraps Phase 5/6's retrieval stack
+├── knowledge_retrieval.py       # wraps Phase 6/7's retrieval stack
 ├── github_search.py / github_issues.py / github_commits.py
 ├── postgres_query.py
 ├── source_code_search.py
@@ -122,7 +122,7 @@ producer's output field and a consumer's input field have the **same JSON type**
 
 This is explicitly **not** LLM- or embedding-based semantic matching. It is deterministic
 structural compatibility — the same honesty convention the project uses elsewhere (see
-Phase 6's rule-based query decomposition in `docs/RETRIEVAL_ANALYSIS.md`): a real,
+Phase 7's rule-based query decomposition in `docs/RETRIEVAL_ANALYSIS.md`): a real,
 useful technique with a real ceiling. It will miss a genuine match between two
 differently-named fields that mean the same thing (`repo_name` vs. `repository`, unless
 added to the alias list), and it will never *invent* a connection you didn't ask for — the

@@ -89,3 +89,33 @@ def test_tools_run_reports_a_failed_tool_as_a_structured_result(
     payload = json.loads(captured.out)
     assert payload["result"]["ok"] is False
     assert payload["result"]["error"]["code"] == "upstream_error"
+
+
+def test_models_list_command_prints_every_registered_model(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    exit_code = main(["models", "list"])
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    payload = json.loads(captured.out)
+    assert any(model["model_id"] == "llama3.2:3b" for model in payload)
+
+
+def test_models_inspect_known_model_prints_its_capabilities(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    exit_code = main(["models", "inspect", "llama3.2:3b"])
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    payload = json.loads(captured.out)
+    assert payload["provider_name"] == "local"
+    assert payload["deployment_type"] == "local"
+
+
+def test_models_inspect_unknown_model_is_a_clean_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    exit_code = main(["models", "inspect", "no-such-model"])
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "error" in json.loads(captured.out)

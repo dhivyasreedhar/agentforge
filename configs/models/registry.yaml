@@ -1,0 +1,73 @@
+# The model capability registry (Phase 3's Model Gateway). Every model_id AgentForge
+# knows about lives here — never hardcoded in adapter code (see docs/MODEL_PROVIDERS.md).
+# Edit this file to add a model, change its pricing, or adjust what it's declared to
+# support; no source change is needed.
+#
+# The OpenAI/Anthropic model_ids below are illustrative example identifiers pulled
+# directly from each provider's own current API documentation at implementation time
+# (fetched live — see docs/progress-log.md) — not from memory, and not claimed to be
+# "the latest model" forever. Provider model catalogs change; keep this file, not the
+# code, in sync with what your account actually has access to. Pricing is a snapshot
+# at implementation time too — verify against the provider's real pricing page before
+# relying on cost figures for anything that matters.
+#
+# llama3.2:3b is the one entry verified against a real, running local server this
+# session (a local Ollama instance, http://localhost:11434) — see
+# docs/MODEL_COMPARISON.md for what was actually exercised.
+
+models:
+  - model_id: "gpt-6.2-astra"
+    provider_name: openai
+    deployment_type: hosted_api
+    context_window_tokens: 128000
+    max_output_tokens: 16384
+    supports_tool_calling: true
+    supports_structured_output: true
+    supports_streaming: true
+    input_price_per_1k_tokens: "0.00015"
+    output_price_per_1k_tokens: "0.0006"
+
+  - model_id: "claude-haiku-5-5"
+    provider_name: anthropic
+    deployment_type: hosted_api
+    context_window_tokens: 200000
+    max_output_tokens: 8192
+    supports_tool_calling: true
+    # Native structured output (`output_config`) exists per Anthropic's docs but its
+    # exact shape wasn't verifiable live; this registry entry reflects what this
+    # adapter actually implements — the forced-tool-call technique (see
+    # providers/anthropic.py) — which is why this is still `true`: the *capability*
+    # is real and usable, just via a different mechanism than a native field.
+    supports_structured_output: true
+    supports_streaming: true
+    input_price_per_1k_tokens: "0.0008"
+    output_price_per_1k_tokens: "0.004"
+
+  - model_id: "llama3.2:3b"
+    provider_name: local
+    deployment_type: local
+    context_window_tokens: 131072 # from this model's real `ollama list`/api/tags manifest
+    max_output_tokens: null
+    # Ollama's own manifest advertises "tools" as a capability for this model, so this
+    # is left `true` to reflect what the deployment claims to support — but the real
+    # comparison-task run this session (docs/MODEL_COMPARISON.md) found this specific
+    # 3B model does NOT reliably produce a well-formed tool_calls response via the
+    # OpenAI-compatible endpoint. The capability flag and the measured reliability are
+    # two different things, both reported honestly rather than one papering over the
+    # other.
+    supports_tool_calling: true
+    supports_structured_output: true # verified working live this session
+    supports_streaming: true # verified working live this session
+    input_price_per_1k_tokens: null # no hosted price — see docs/MODEL_COMPARISON.md
+    output_price_per_1k_tokens: null # for real hardware/throughput reporting instead
+
+routes:
+  - name: default
+    # Only one model is actually callable in this environment this session (no
+    # OPENAI_API_KEY/ANTHROPIC_API_KEY configured) — the chain still lists the hosted
+    # models after the local one so `complete_with_routing` is exercised for real
+    # against a genuine multi-entry fallback chain, not just a single-element list.
+    model_ids: ["llama3.2:3b", "gpt-6.2-astra", "claude-haiku-5-5"]
+
+  - name: cheap_first
+    model_ids: ["llama3.2:3b", "claude-haiku-5-5", "gpt-6.2-astra"]

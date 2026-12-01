@@ -15,11 +15,40 @@ class ModelProviderError(AgentForgeError):
 
 
 class RateLimitError(ModelProviderError):
-    """A model provider rejected a call due to rate limiting."""
+    """A model provider rejected a call due to rate limiting, or a client-side
+    bounded-retry policy gave up on repeated rate limiting.
+    """
+
+    def __init__(self, message: str, *, retry_after_seconds: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
 
 
 class ContextLengthExceededError(ModelProviderError):
-    """A model provider rejected a call because the prompt exceeded its context window."""
+    """A prompt exceeded a model's context window — raised either by the Model
+    Gateway's own pre-flight estimate (see `models/token_counting.py`) before ever
+    calling the provider, or because the provider itself rejected the call.
+    """
+
+
+class ModelCapabilityError(ModelProviderError):
+    """A request asked for a capability (tool calling, structured output) that the
+    target model's registered `ModelCapabilities` says it doesn't support.
+    """
+
+
+class ModelNotFoundError(ModelProviderError):
+    """`model_id` is not in the model capability registry."""
+
+
+class AllRoutesExhaustedError(ModelProviderError):
+    """Every model_id in a `RoutingPolicy`'s fallback chain failed."""
+
+
+class StructuredOutputValidationError(ModelProviderError):
+    """A model's structured-output response did not validate against the requested
+    JSON Schema.
+    """
 
 
 class ToolExecutionError(AgentForgeError):

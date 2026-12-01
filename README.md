@@ -5,17 +5,19 @@ agents. Its reference application is autonomous engineering-incident investigati
 against the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo).
 Its original research contribution is **adaptive, budget-aware agent execution**.
 
-**Status: Phase 2 (Universal Tool Execution Framework) and Phase 6 (Embeddings & Hybrid
-RAG) done** — Phases 3–5 and 7–12 not started. No multi-step agent loop, no LLM model
-calls exist yet. What exists today: the project scaffold (Phase 0), a config-driven
-ingestion pipeline (Phase 1) pulling real documents from five public sources, a reusable
-asynchronous tool execution engine (Phase 2) with five adapter kinds and seven real
-integrations, a chunking subsystem (Phase 5) with five comparable strategies, and a
-retrieval infrastructure (Phase 6) — embeddings, Qdrant indexing, and eight retrieval
-strategies (dense, sparse, hybrid, filtered, reranked, parent-child, query decomposition,
-multi-hop) — turning those chunks into a queryable, benchmarked knowledge base. See
-`docs/ROADMAP.md` for what each later phase adds, and `docs/ARCHITECTURE.md` for the
-target design everything here builds toward.
+**Status: Phase 2 (Universal Tool Execution Framework), Phase 3 (Model Inference
+Gateway), and Phase 7 (Embeddings & Hybrid RAG) done** — Phases 4–6 and 8–12 not
+started. No multi-step agent loop exists yet, but real LLM calls do (Phase 3). What
+exists today: the project scaffold (Phase 0), a config-driven ingestion pipeline
+(Phase 1) pulling real documents from five public sources, a reusable asynchronous tool
+execution engine (Phase 2) with five adapter kinds and seven real integrations, a
+provider-independent model inference gateway (Phase 3) with real OpenAI/Anthropic/
+local-model adapters, a chunking subsystem (Phase 6) with five comparable strategies,
+and a retrieval infrastructure (Phase 7) — embeddings, Qdrant indexing, and eight
+retrieval strategies (dense, sparse, hybrid, filtered, reranked, parent-child, query
+decomposition, multi-hop) — turning those chunks into a queryable, benchmarked
+knowledge base. See `docs/ROADMAP.md` for what each later phase adds, and
+`docs/ARCHITECTURE.md` for the target design everything here builds toward.
 
 ## Setup
 
@@ -99,7 +101,7 @@ uv run agentforge tools inspect github_repository_search   # one tool's full sch
 uv run agentforge tools run github_repository_search --args '{"q": "opentelemetry"}'
 ```
 
-Seven real integrations ship out of the box: knowledge retrieval (wraps the Phase 6
+Seven real integrations ship out of the box: knowledge retrieval (wraps the Phase 7
 retrieval stack below), GitHub repository search/issue retrieval/commit+diff retrieval,
 a read-only Postgres query tool, local source-code search, and local structured log
 queries. Unit tests use fakes and `httpx.MockTransport` (plus a vendored real OpenAPI
@@ -107,7 +109,34 @@ spec snapshot); real integration tests (live GitHub API, a real local Postgres, 
 local MCP stdio server) are in `tests/integration/`, marked `integration` and skipped
 by default.
 
-## Document processing & chunking (Phase 5)
+## Model inference gateway (Phase 3)
+
+A provider-independent `ModelProvider` interface — chat completion, structured output,
+tool calling, streaming, usage accounting, capability discovery — with real adapters
+for OpenAI, Anthropic, and local/OpenAI-compatible servers (e.g. Ollama), a config-driven
+model capability registry, cost accounting against configurable pricing, context-window
+checks, retries/timeouts/rate-limit handling, a simple (non-adaptive) routing/fallback
+baseline, and opt-in response caching. See `docs/MODEL_PROVIDERS.md` for the full design
+and how to add a provider, and `docs/MODEL_COMPARISON.md` for real comparison-task
+results and honesty caveats.
+
+```bash
+uv run agentforge models list                                    # every configured model
+uv run agentforge models inspect llama3.2:3b                      # one model's capabilities
+uv run agentforge models run llama3.2:3b "hello" --max-tokens 20
+uv run agentforge models run llama3.2:3b "count to 5" --stream
+uv run agentforge models compare --models llama3.2:3b             # reproducible comparison tasks
+```
+
+Verified live this session against a real local Ollama server (`llama3.2:3b`): chat,
+streaming, structured output, and the full comparison-task suite. No
+`OPENAI_API_KEY`/`ANTHROPIC_API_KEY` was configured, so those two adapters are real,
+unit-tested (mocked) implementations that have **not** been exercised against a live
+authenticated call this session — stated plainly, not claimed otherwise. Model
+identifiers and pricing live entirely in `configs/models/registry.yaml`, never
+hardcoded in adapter code.
+
+## Document processing & chunking (Phase 6)
 
 Chunks whatever Phase 1 already ingested — no network involved. Five strategies,
 comparable side-by-side; see `docs/CHUNKING_ANALYSIS.md` for real results, observed
@@ -127,9 +156,9 @@ vendored `cl100k_base` vocabulary (`src/agentforge/ingestion/chunking/data/`,
 `tests/fixtures/sample_corpus/` and `tests/unit/ingestion/test_sample_corpus_chunking.py`
 for the no-network fixture corpus and end-to-end test this enables.
 
-## Retrieval knowledge base (Phase 6)
+## Retrieval knowledge base (Phase 7)
 
-Embeds and indexes whatever Phase 5 already chunked, into Qdrant, then exposes eight
+Embeds and indexes whatever Phase 6 already chunked, into Qdrant, then exposes eight
 retrieval strategies plus a benchmark against a hand-verified query set. See
 `docs/RETRIEVAL_ANALYSIS.md` for real benchmark numbers, tradeoffs, and limitations.
 
@@ -144,7 +173,7 @@ uv run agentforge kb benchmark --k 5       # Recall@K/MRR/nDCG across all strate
 Omit `QDRANT_URL` and pass `--qdrant-path /some/local/dir` to any `kb` command instead,
 to run against an embedded-local Qdrant store with no server at all. Embedding models
 (`fastembed`, ONNX-based — no `torch`) download to `~/.cache/huggingface` on first use,
-outside the repo; not vendored, unlike Phase 5's tokenizer, since they're 100MB+ each.
+outside the repo; not vendored, unlike Phase 6's tokenizer, since they're 100MB+ each.
 
 Unit tests use deterministic fake embedders (zero network, zero real models — see
 `tests/fakes.py`); real-model tests are in `tests/integration/`, marked `integration`
@@ -160,7 +189,7 @@ curl localhost:8000/health
 
 `/health` reports `"not_configured"` for any of Postgres/Qdrant/Redis you haven't set
 a URL for, `"ok"`/`"unreachable"` for ones you have — see `.env.example`. Qdrant is
-genuinely used (Phase 6's `kb` commands) and Postgres is genuinely used (Phase 2's
+genuinely used (Phase 7's `kb` commands) and Postgres is genuinely used (Phase 2's
 `postgres_query` tool, via `agentforge tools run postgres_list_tables`), though neither
 is queried by the `/health` endpoint's own code path yet; Redis remains unqueried by any
 code so far.
@@ -183,16 +212,16 @@ found on a development machine; see the comment in `docker-compose.yml`.
 src/agentforge/
 ├── core/            # value objects, typed Protocol interfaces, errors, config, logging, health — implemented
 ├── api/             # FastAPI app (health/info only this phase) — implemented
-├── cli.py           # minimal CLI (version, healthcheck, ingest, chunks, kb, tools) — implemented
+├── cli.py           # minimal CLI (version, healthcheck, ingest, chunks, kb, tools, models) — implemented
 ├── ingestion/       # connectors, parsers, pipeline, manifests/checkpoints/reports — implemented (Phase 1)
-│   ├── chunking/    # 5 chunking strategies, tokenizer, pipeline, analysis — implemented (Phase 5)
-│   └── embedding/   # providers, cache, indexer, Qdrant schema — implemented (Phase 6)
-├── retrieval/       # 8 retrieval strategies, context assembler, evaluation — implemented (Phase 6)
+│   ├── chunking/    # 5 chunking strategies, tokenizer, pipeline, analysis — implemented (Phase 6)
+│   └── embedding/   # providers, cache, indexer, Qdrant schema — implemented (Phase 7)
+├── retrieval/       # 8 retrieval strategies, context assembler, evaluation — implemented (Phase 7)
 ├── tools/           # registry, executor, 5 adapter kinds (Python/REST/OpenAPI/MCP/DB) — implemented (Phase 2)
 ├── integrations/    # knowledge retrieval, GitHub, Postgres, source/log search tools — implemented (Phase 2)
-├── agents/          # planning, orchestration, budget control — empty until Phase 4/7/12
-├── memory/          # episodic/semantic/session memory — empty until Phase 4/8
-├── models/          # model provider gateway — empty until Phase 3/9
+├── models/          # Model Gateway, capability registry, OpenAI/Anthropic/local adapters — implemented (Phase 3)
+├── agents/          # planning, orchestration, budget control — empty until Phase 5/8/12
+├── memory/          # episodic/semantic/session memory — empty until Phase 5/9
 ├── evaluation/      # golden-scenario evaluation harness — empty until Phase 11
 └── observability/   # event streaming, self-instrumentation — empty until Phase 10
 ```
@@ -210,9 +239,13 @@ responsibility — no placeholder classes or unused abstractions.
   the eventual investigation agent's telemetry sources, design-only)
 - `docs/TOOLS.md` — Phase 2's tool execution framework: how to register a new tool, the
   `$ref` dependency mechanism, and the dependency graph's real (non-LLM) matching
-- `docs/CHUNKING_ANALYSIS.md` — Phase 5's real chunking-strategy comparison, limitations,
+- `docs/MODEL_PROVIDERS.md` — Phase 3's model inference gateway: how to add a new
+  provider, pricing/cost ownership, and what was/wasn't verified live
+- `docs/MODEL_COMPARISON.md` — Phase 3's real model-comparison results, hardware/
+  throughput reporting, and the tool-calling-reliability finding
+- `docs/CHUNKING_ANALYSIS.md` — Phase 6's real chunking-strategy comparison, limitations,
   and tradeoffs
-- `docs/RETRIEVAL_ANALYSIS.md` — Phase 6's real retrieval benchmark results, bugs found
+- `docs/RETRIEVAL_ANALYSIS.md` — Phase 7's real retrieval benchmark results, bugs found
   and fixed, and tradeoffs
 - `docs/adr/` — architecture decision records
 - `docs/progress-log.md` — dated, append-only record of what's actually been done

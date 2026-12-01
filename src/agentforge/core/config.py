@@ -1,9 +1,6 @@
 """Environment-based, typed application configuration.
 
-Only settings something in this codebase actually reads belong here. Model-provider
-API keys, for instance, are deliberately absent until Phase 1 has a ModelProvider
-implementation that needs them — adding unused config now would be exactly the kind
-of speculative scaffolding this phase is meant to avoid.
+Only settings something in this codebase actually reads belong here.
 """
 
 from __future__ import annotations
@@ -44,11 +41,25 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     github_token: SecretStr | None = None
 
-    # Retrieval (Phase 5). hosted_embedding_* are optional — a local open-weight
+    # Retrieval (Phase 7). hosted_embedding_* are optional — a local open-weight
     # model (fastembed) is the default and requires neither; set both only to use
     # an OpenAI-Embeddings-API-compatible hosted provider instead.
     hosted_embedding_base_url: AnyUrl | None = None
     hosted_embedding_api_key: SecretStr | None = None
+
+    # Model Gateway (Phase 3). API keys are optional — an adapter whose key is unset
+    # simply can't be called (ModelProviderError), reported honestly rather than
+    # guessed around. Base URLs default to each provider's real public endpoint but
+    # are overridable (an OpenAI-compatible proxy, Azure OpenAI, etc.).
+    # local_model_base_url defaults to Ollama's own documented OpenAI-compatible
+    # endpoint; point it at any other OpenAI-compatible local/self-hosted server.
+    openai_api_key: SecretStr | None = None
+    openai_base_url: AnyUrl = AnyUrl("https://api.openai.com/v1")
+    anthropic_api_key: SecretStr | None = None
+    anthropic_base_url: AnyUrl = AnyUrl("https://api.anthropic.com")
+    anthropic_api_version: str = "2023-06-01"
+    local_model_base_url: AnyUrl = AnyUrl("http://localhost:11434/v1")
+    local_model_api_key: SecretStr | None = None
 
 
 @lru_cache

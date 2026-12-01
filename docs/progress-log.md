@@ -452,3 +452,131 @@ GitHub integration test.
   headers, or cookies) and defaults to registering only `GET` operations — intentional:
   genuinely read-only auto-registration, not a gap discovered after the fact. Write
   operations need permission/approval wiring supplied explicitly by the caller.
+
+## 2026-12-01 — Phase 3: Provider-independent model inference gateway
+
+**Roadmap insertion**: a standalone, provider-independent Model Gateway is now its own
+Phase 3, inserted ahead of "OTel Demo environment + minimal tool-using agent" (now
+Phase 4) for the same reason Phase 2's tool framework was inserted ahead of it last
+time — a tool-using *and model-calling* agent needs a real `ModelProvider` before it
+can make its "one model call." Old Phase 9 ("Multi-model gateway") is **removed
+outright**, not renumbered: its whole scope (a second provider, routing/fallback, a
+unified cost ledger) is fully absorbed and exceeded by this phase (three providers from
+the start, a capability registry, reproducible comparison tasks). Old Phases 3–8
+shifted to 4–9; old Phases 10–12 land back on the numbers they already had (insertion
++1, removal −1, cancel out past that point). `docs/ROADMAP.md` rewritten;
+`docs/ARCHITECTURE.md`, `docs/DATA_FLOW.md`, `docs/RESEARCH_PLAN.md`, the ADR,
+`AGENTS.md`, `README.md`, `docs/TOOLS.md`, and (for two pre-existing stale references
+discovered while checking) `docs/CHUNKING_ANALYSIS.md`/`docs/RETRIEVAL_ANALYSIS.md` had
+their phase-number cross-references checked and updated individually.
+
+**Real verification before writing a line of adapter code**: fetched OpenAI's current
+Chat Completions reference (`developers.openai.com/api/reference/resources/chat`, the
+live redirect target of the commonly-cited `platform.openai.com` URL) and Anthropic's
+current Messages/overview/rate-limits docs (`platform.claude.com/docs/en/api/...`, the
+live redirect target of `docs.claude.com`) — both real fetches, not recalled from
+training data. Found and verified a genuine local Ollama server already running on
+this machine (`llama3.2:3b`, `nomic-embed-text` pulled) with a real OpenAI-compatible
+endpoint, and used it to spike real chat/streaming/structured-output/tool-calling
+requests *before* committing to the adapter design — this is why `max_tokens` (not
+`max_completion_tokens`) and `stream_options: {include_usage: true}` ended up baked
+into the shared OpenAI-wire adapter code: both were verified, not guessed.
+
+**What was built**: `core.models` gained `ModelToolSpec`/`ModelToolCall`/
+`StructuredOutputSpec`/`CompletionChunk`/`ModelCapabilities`/`RoutingPolicy`, and
+`CompletionMessage`/`CompletionRequest`/`CompletionResponse` were extended in place
+(same precedent as `ToolResult`'s Phase 2 enrichment — nothing real implemented the
+Phase 0 sketch yet). `core.protocols.ModelProvider` gained `stream`/`capabilities`
+alongside `complete` (and `provider_name`) — `stream` is deliberately *not* declared
+`async def` in the Protocol even though every real implementation is an async
+generator; see the comment in `protocols.py` for why that specific signature is the
+one that actually matches how async generators are called. `core.errors` gained
+`ModelCapabilityError`/`ModelNotFoundError`/`AllRoutesExhaustedError`/
+`StructuredOutputValidationError`; `RateLimitError` gained `retry_after_seconds` (the
+third occurrence of that exact pattern, after `ConnectorRateLimitError`/
+`ToolRateLimitError`). `core.config.Settings` gained OpenAI/Anthropic/local-model
+base-url/api-key/version settings, all optional. New `models/` package:
+`config.py`+`capability_registry.py` (config-driven, mirrors `ingestion/config.py`'s
+load pattern), `pricing.py` (the *only* place a dollar figure gets computed —
+adapters return a zero placeholder), `token_counting.py` (a deliberately crude
+chars/4 estimate, pre-flight context-window guard only, never used for real
+accounting), `caching.py` (opt-in, `complete()` only), `router.py` (the simple,
+non-adaptive fallback baseline), `gateway.py` (`ModelGateway` — the one smart layer:
+capability/context-window/capability-support checks, timeout + bounded retry+backoff
+honoring `retry_after_seconds`, cache lookup/store, routing, cost overwrite), and
+`comparison.py` (reproducible, deterministically-scored comparison tasks, with real
+local hardware/throughput reporting via `platform`/`sysctl`). `providers/_openai_wire.py`
+holds translation/transport shared by `openai.py` and `local_openai_compatible.py`
+(verified to speak the identical wire format); `anthropic.py` has its own (content
+blocks, top-level `system` field, `x-api-key`, forced-tool-call structured output
+since the native `output_config` field's exact shape wasn't verifiable without a live
+key). CLI gained `models {list,inspect,run,compare}`.
+
+**A real, nuanced finding, not flattened into a single verdict**: exploring Ollama's
+OpenAI-compatible endpoint by hand before writing any adapter code, a request with no
+explicit `tool_choice` made `llama3.2:3b` return malformed JSON inside `content`
+instead of a real `tool_calls` array. The actual shipped adapter always sends an
+explicit `tool_choice: "auto"` — tested for real 4 separate times (once via the
+comparison suite, three times in isolation investigating the earlier failure) and
+produced a correct, well-formed `tool_calls` array every time. Both facts are reported
+in `docs/MODEL_COMPARISON.md` — "reliability depends on exact request shape," not
+"tool calling is broken" and not "tool calling is fully reliable."
+
+**Two more real bugs found and fixed while exercising the CLI by hand against live
+services**:
+1. `agentforge models run` against a provider that genuinely failed (OpenAI/Anthropic
+   with no key configured) printed a raw Python traceback instead of a clean
+   `{"error": ...}` JSON response — the same class of bug fixed in the tools CLI last
+   phase. `_cmd_models_run` now catches `ModelProviderError` explicitly. (The failure
+   itself was informative: both adapters reached the real `api.openai.com`/
+   `api.anthropic.com` endpoints and got back real, well-formed 401 errors — genuine,
+   if partial, confirmation that the endpoint paths and request shapes are correct,
+   not that an authenticated call would succeed.)
+2. `agentforge models compare`'s piped JSON output was being corrupted by `httpx`'s
+   own INFO-level request logging landing on stdout — a rough edge already flagged
+   (but not fixed) in `docs/RETRIEVAL_ANALYSIS.md`, now actually breaking something
+   rather than just cluttering a terminal. Fixed in `core/logging.py` by setting the
+   `httpx`/`httpcore` loggers to `WARNING`.
+
+**Actual verification results** (all run for real this session):
+
+| Check | Result |
+|---|---|
+| `ruff check`/`format --check`, `mypy --strict` | Pass |
+| Unit tests | **428 passed** project-wide (75 new: wire-format translation for all three providers against hand-built, docs-verified fixtures + `httpx.MockTransport`; `ModelGateway` against a deterministic `FakeModelProvider`), 0 failed |
+| Integration tests | **5 new, all passing**, against the real local Ollama server (chat, streaming with real final-chunk usage, structured output, the context-window guard, the full comparison suite) + **2 new, correctly skipped** (`OpenAIProvider`/`AnthropicProvider`, credential-gated, no keys configured) |
+| `agentforge models list/inspect/run/compare` against the real local Ollama server | **Pass** — real chat completion, real streaming, real structured output, and the full 5-task comparison suite (5/5 passed) all run for real |
+| `agentforge models run` against OpenAI/Anthropic with no key configured | **Correctly failed** with a real, clean error from each provider's real live endpoint (401 responses, not connection failures) |
+
+**Limitations, reported honestly**:
+
+- **OpenAI and Anthropic were not verified against a real authenticated call this
+  session.** No `OPENAI_API_KEY`/`ANTHROPIC_API_KEY` was configured. Both adapters are
+  real implementations, wire-format-correct per each provider's live-fetched current
+  docs, and unit-tested against hand-built fixtures reflecting those docs — but that is
+  not the same claim as "verified end-to-end," and this document does not make that
+  stronger claim. `tests/integration/test_models_real_{openai,anthropic}.py` exist,
+  ready to run the moment a key is configured.
+- **Streaming does not accumulate tool-call deltas.** A real local server was verified
+  to stream tool-call *arguments* as raw string fragments across many chunks, not one
+  JSON object per chunk — accumulating a well-formed `ModelToolCall` mid-stream would
+  need fragile partial-JSON parsing. Not implemented: `CompletionChunk.tool_call_deltas`
+  stays empty from every real parser; a streamed request that triggers tool calls still
+  works for plain text, and the same request via non-streaming `complete()` reports
+  fully-formed tool calls instead.
+- **Anthropic's native `output_config` structured-output field was not used** — its
+  exact JSON shape wasn't verifiable without a live key/call, so this adapter uses the
+  long-established, fully-documented forced-tool-call technique instead. A deliberate,
+  stated choice, not an oversight.
+- **Context-window checking is a deliberately crude chars/4 estimate**, uniform across
+  every provider — not a per-provider tokenizer. It only guards against an obviously-
+  oversized request before paying for a network round trip; real usage/cost accounting
+  always comes from the provider's own reported numbers, never from this estimate.
+- **The comparison-task suite is five tasks against one model.** Enough to exercise the
+  mechanism for real and surface one genuine finding (above), not enough to make a
+  general reliability claim about this or any model across broader prompts.
+- **`token_counting.py` was deliberately kept uniform rather than reusing
+  `ingestion.chunking.tokenizer`'s real, vendored `cl100k_base` encoding** — that would
+  have required a new, narrow cross-package exception (`models` importing from
+  `ingestion`) for a pre-flight estimate that doesn't need exactness; the existing
+  `retrieval`→`ingestion.embedding.qdrant_schema` exception stays the only one.

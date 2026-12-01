@@ -4,8 +4,9 @@ A model-agnostic framework for building, running, and evaluating autonomous LLM
 agents (reference application: incident investigation against the OpenTelemetry
 Demo; research contribution: adaptive budget-aware agent execution). See
 `README.md` for setup and `docs/ARCHITECTURE.md` / `docs/ROADMAP.md` for design and
-current status — status is Phase 2 (universal tool execution framework) and Phase 6
-(embeddings & hybrid RAG) done, as of this writing; Phases 3–5 and 7–12 not started.
+current status — status is Phase 2 (universal tool execution framework), Phase 3
+(model inference gateway), and Phase 7 (embeddings & hybrid RAG) done, as of this
+writing; Phases 4–6 and 8–12 not started.
 
 ## Working in this repo
 

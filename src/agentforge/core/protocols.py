@@ -6,24 +6,29 @@ AgentForge base class, only to match a shape.
 Most of these have no concrete implementation yet — defining the interface with no
 implementation is not a placeholder: a `Protocol` makes no claim about behavior, only
 about shape, so there is nothing here that could be mistaken for working
-functionality. `Retriever` and `Reranker` are implemented as of Phase 5 in
-`agentforge.retrieval` (dense/sparse/hybrid/filtered/reranking/parent-child/query-
-decomposition/multi-hop); `Tool` is implemented as of Phase 2 in `agentforge.tools`
-(`ToolRegistry`/`ToolExecutor` and the adapters under `agentforge.tools.adapters`).
+functionality. `Tool` is implemented as of Phase 2 in `agentforge.tools`
+(`ToolRegistry`/`ToolExecutor` and the adapters under `agentforge.tools.adapters`);
+`ModelProvider` is implemented as of Phase 3 in `agentforge.models`
+(`ModelGateway` and the adapters under `agentforge.models.providers`); `Retriever`
+and `Reranker` are implemented as of Phase 7 in `agentforge.retrieval` (dense/sparse/
+hybrid/filtered/reranking/parent-child/query-decomposition/multi-hop).
 """
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
 from agentforge.core.models import (
+    CompletionChunk,
     CompletionRequest,
     CompletionResponse,
     GoldenScenario,
     InvestigationRun,
     MetricResult,
+    ModelCapabilities,
     Plan,
     PlanNode,
     RetrievalResult,
@@ -36,12 +41,27 @@ from agentforge.core.models import (
 
 @runtime_checkable
 class ModelProvider(Protocol):
-    """A frontier or open-weight model backend. Every `complete` call must return
-    usage/cost/latency on the response — the Budget Controller (Phase 11's research
-    contribution) depends on this data existing for every call, not bolted on later.
+    """A frontier or open-weight model backend. Every `complete`/`stream` call must
+    return usage/cost/latency on the response — the Budget Controller (Phase 12's
+    research contribution) depends on this data existing for every call, not bolted
+    on later. Real implementations as of Phase 3: `agentforge.models.providers`
+    (OpenAI, Anthropic, local/OpenAI-compatible) and `agentforge.models.gateway.
+    ModelGateway` (itself a `ModelProvider`, composing one or more others).
     """
 
+    provider_name: str
+
     async def complete(self, request: CompletionRequest) -> CompletionResponse: ...
+
+    # Deliberately not `async def`: every real implementation is an
+    # `async def ... yield ...` generator, and calling one returns the
+    # `AsyncIterator` directly (no `await` needed) — exactly what this plain `def`
+    # signature says. Declaring it `async def -> AsyncIterator[...]` would instead
+    # describe a coroutine that, once awaited, *produces* an iterator — the wrong
+    # shape for how every implementation and caller actually uses this method.
+    def stream(self, request: CompletionRequest) -> AsyncIterator[CompletionChunk]: ...
+
+    async def capabilities(self, model_id: str) -> ModelCapabilities: ...
 
 
 @runtime_checkable
@@ -98,7 +118,7 @@ class Planner(Protocol):
 class BudgetController(Protocol):
     """Allocates and tracks budget across an investigation's plan nodes. This is
     where the project's original research contribution (adaptive budget-aware
-    execution, docs/RESEARCH_PLAN.md) lives, once implemented in Phase 11.
+    execution, docs/RESEARCH_PLAN.md) lives, once implemented in Phase 12.
     """
 
     async def allocate(self, run: InvestigationRun, node: PlanNode) -> StepBudget: ...

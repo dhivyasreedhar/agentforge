@@ -31,7 +31,7 @@ falsified H1 is a reportable, valid result, not a failed phase.
 
 - **Budget policy**: fixed-cheap / fixed-expensive / fixed-even-split (baselines, defined
   below) vs. adaptive (the `BudgetController` implementation under test).
-- **Model tier routing**: which model (from Phase 9's gateway) a step uses, as decided by
+- **Model tier routing**: which model (from Phase 3's gateway) a step uses, as decided by
   the active budget policy.
 - **Retrieval depth**: `k` (number of chunks) and whether reranking/multi-hop is used for
   a given retrieval step, as decided by the active budget policy.
@@ -68,7 +68,7 @@ The adaptive controller is compared against all three, not just the most favorab
 Golden scenarios are manufactured via the OTel Demo's feature-flag fault-injection tool
 (`ARCHITECTURE.md` Section 8, eval-mode-only), using the demo's built-in fault flags (the
 exact set of flags the demo ships, and which of them we use, is confirmed against the
-demo's actual feature-flag service when Phase 3 stands it up — not enumerated here from
+demo's actual feature-flag service when Phase 4 stands it up — not enumerated here from
 memory, to avoid asserting specifics about the demo that haven't been verified; see
 `DATA_SOURCES.md`). Each golden scenario records: the injected fault, the expected root
 cause, and the expected affected service(s), as ground truth for scoring. The evaluation

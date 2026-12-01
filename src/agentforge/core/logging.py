@@ -29,6 +29,15 @@ def configure_logging(settings: Settings) -> None:
         level=level,
     )
 
+    # httpx (and httpcore underneath it) log every request at INFO, which otherwise
+    # propagates to the root handler above and interleaves with any CLI command's own
+    # stdout JSON output — a real rough edge first flagged in docs/RETRIEVAL_ANALYSIS.md
+    # and hit again in Phase 3, where it actually broke piped JSON parsing for
+    # `agentforge models compare`. Quieted here, once, for every command rather than
+    # patched per call site.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+
     shared_processors: list[structlog.typing.Processor] = [
         structlog.contextvars.merge_contextvars,
         structlog.processors.add_log_level,

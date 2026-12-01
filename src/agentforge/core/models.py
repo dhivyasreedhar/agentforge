@@ -1,10 +1,11 @@
 """Shared value objects. Pydantic models, matching docs/ARCHITECTURE.md Section 2.
 
 These are the only concrete classes in `core` beyond exceptions — everything else in
-`core` is a `Protocol` (see protocols.py). Fields mirror the architecture doc; nothing
-here is used by a real subsystem yet (that starts Phase 1), but the shape is fixed now
-because the Model Gateway's cost/token/latency contract is needed by every later phase,
-including the Phase 9 research contribution.
+`core` is a `Protocol` (see protocols.py). Fields mirror the architecture doc. The
+completion/capability models (`CompletionRequest`/`CompletionResponse`/
+`ModelCapabilities`/etc.) are real as of Phase 3's Model Gateway — their cost/token/
+latency contract is needed by every later phase, including the Phase 12 research
+contribution.
 """
 
 from __future__ import annotations
@@ -252,11 +253,56 @@ class InvestigationRun(BaseModel):
     created_at: datetime
 
 
+class ModelToolCall(BaseModel):
+    """A single tool invocation a model requested, normalized across providers."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
 class CompletionMessage(BaseModel):
     """A single message in a model call's prompt."""
 
     role: Literal["system", "user", "assistant", "tool"]
     content: str
+    tool_call_id: str | None = None
+    """Set on a `"tool"`-role message: which prior `ModelToolCall.id` this is the
+    result for.
+    """
+    tool_calls: list[ModelToolCall] | None = None
+    """Set on an `"assistant"`-role message that requested tool calls, so a later
+    turn can replay the full conversation (required by Anthropic's content-block
+    format and useful for audit on every provider).
+    """
+
+
+class ModelToolSpec(BaseModel):
+    """A tool description passed to a model so it can choose to call it. Deliberately
+    decoupled from `tools.ToolDefinition` — `core` must never depend on a subpackage.
+    Building one from a registered `ToolDefinition` is integration glue for whichever
+    future phase wires the tool registry into an agent loop, not this phase's job.
+    """
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    """A JSON Schema object describing the tool's arguments."""
+
+
+ToolChoiceMode = Literal["auto", "none", "required"]
+FinishReason = Literal["stop", "tool_calls", "length", "content_filter"]
+DeploymentType = Literal["hosted_api", "local"]
+
+
+class StructuredOutputSpec(BaseModel):
+    """Requests that a completion's text be replaced by JSON conforming to
+    `json_schema`.
+    """
+
+    name: str = "response"
+    json_schema: dict[str, Any]
+    strict: bool = True
 
 
 class CompletionRequest(BaseModel):
@@ -265,17 +311,75 @@ class CompletionRequest(BaseModel):
     messages: list[CompletionMessage]
     model_id: str
     max_tokens: NonNegativeInt | None = None
+    temperature: float | None = None
+    tools: list[ModelToolSpec] = Field(default_factory=list)
+    tool_choice: ToolChoiceMode = "auto"
+    response_format: StructuredOutputSpec | None = None
 
 
 class CompletionResponse(BaseModel):
     """A ModelProvider's response. Usage, cost, and latency are required on every
     response, not optional — see protocols.py's ModelProvider docstring for why.
+    `cost` is a zero placeholder on a bare adapter call; only `ModelGateway` computes
+    a real cost, from the capability registry's configurable pricing (see
+    `models/pricing.py`) — calling an adapter directly bypasses cost accounting.
     """
 
     text: str
+    tool_calls: list[ModelToolCall] = Field(default_factory=list)
+    structured_output: dict[str, Any] | None = None
+    finish_reason: FinishReason
     usage: TokenUsage
     cost: CostEstimate
     latency_seconds: NonNegativeFloat
+    model_id: str
+    provider_name: str
+    provider_metadata: dict[str, Any] = Field(default_factory=dict)
+    """Opaque, provider-specific extra telemetry (e.g. Ollama's `timings` object) —
+    never part of the portable contract other code should rely on.
+    """
+
+
+class CompletionChunk(BaseModel):
+    """A single streamed piece of a completion."""
+
+    delta_text: str = ""
+    tool_call_deltas: list[ModelToolCall] = Field(default_factory=list)
+    finish_reason: FinishReason | None = None
+    usage: TokenUsage | None = None
+    """Populated only on the final chunk, and only when the provider reports it."""
+
+
+class ModelCapabilities(BaseModel):
+    """What a registered model_id actually supports, and what it costs — the model
+    capability registry's record shape (see `models/capability_registry.py`). Backed
+    by config (`configs/models/registry.yaml`), never hardcoded in adapter code.
+    """
+
+    model_id: str
+    provider_name: str
+    deployment_type: DeploymentType
+    context_window_tokens: NonNegativeInt
+    max_output_tokens: NonNegativeInt | None = None
+    supports_tool_calling: bool
+    supports_structured_output: bool
+    supports_streaming: bool
+    input_price_per_1k_tokens: Decimal | None = None
+    """None for a local model — there is no per-token hosted price; see
+    `docs/MODEL_COMPARISON.md` for how local inference cost is reported instead
+    (hardware + throughput, not a dollar figure).
+    """
+    output_price_per_1k_tokens: Decimal | None = None
+
+
+class RoutingPolicy(BaseModel):
+    """A simple, configurable fallback chain — explicitly not the adaptive, learned
+    router that is Phase 12's research contribution. `model_ids` are tried in order;
+    the first one that completes successfully wins.
+    """
+
+    name: str
+    model_ids: list[str]
 
 
 class SemanticFact(BaseModel):

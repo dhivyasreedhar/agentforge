@@ -62,7 +62,7 @@ chunking is deterministic, as it should be for something with no model calls in 
   parent-document-retrieval pattern. That overhead buys retrieval-time flexibility
   (search the small children, return the larger parent for context); it is a genuine
   cost, not a rounding artifact, and should be weighed against it when this phase's
-  output is consumed by Phase 5's embeddings.
+  output is consumed by Phase 7's embeddings.
 - **Strategy applicability varies the "documents processed" count sharply** —
   `loghub-linux-sample` has 4 documents (one markdown README, one `.log`, two `.csv`),
   so `heading_aware`/`parent_child` only ever touch the 1 markdown document (3 skipped

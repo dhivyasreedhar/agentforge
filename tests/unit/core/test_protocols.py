@@ -5,6 +5,7 @@ subsystem implementation (see docs/ARCHITECTURE.md Section 9).
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -14,12 +15,14 @@ from pydantic import BaseModel
 
 from agentforge.core.models import (
     Budget,
+    CompletionChunk,
     CompletionRequest,
     CompletionResponse,
     CostEstimate,
     GoldenScenario,
     InvestigationRun,
     MetricResult,
+    ModelCapabilities,
     Plan,
     PlanNode,
     RetrievalResult,
@@ -41,12 +44,31 @@ from agentforge.core.protocols import (
 
 
 class _FakeModelProvider:
+    provider_name = "fake"
+
     async def complete(self, request: CompletionRequest) -> CompletionResponse:
         return CompletionResponse(
             text="fake response",
+            finish_reason="stop",
             usage=TokenUsage(prompt_tokens=10, completion_tokens=5),
             cost=CostEstimate(amount_usd=Decimal("0.001"), model_id=request.model_id),
             latency_seconds=0.01,
+            model_id=request.model_id,
+            provider_name=self.provider_name,
+        )
+
+    async def stream(self, request: CompletionRequest) -> AsyncIterator[CompletionChunk]:
+        yield CompletionChunk(delta_text="fake", finish_reason="stop")
+
+    async def capabilities(self, model_id: str) -> ModelCapabilities:
+        return ModelCapabilities(
+            model_id=model_id,
+            provider_name=self.provider_name,
+            deployment_type="local",
+            context_window_tokens=4096,
+            supports_tool_calling=False,
+            supports_structured_output=False,
+            supports_streaming=True,
         )
 
 
@@ -135,6 +157,15 @@ async def test_model_provider_protocol_conformance() -> None:
     assert isinstance(provider, ModelProvider)
     response = await provider.complete(CompletionRequest(messages=[], model_id="fake-model"))
     assert response.usage.total_tokens == 15
+
+    chunks = [
+        chunk
+        async for chunk in provider.stream(CompletionRequest(messages=[], model_id="fake-model"))
+    ]
+    assert chunks[0].delta_text == "fake"
+
+    capabilities = await provider.capabilities("fake-model")
+    assert capabilities.model_id == "fake-model"
 
 
 @pytest.mark.asyncio

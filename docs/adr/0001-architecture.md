@@ -32,7 +32,7 @@ payload-filtered hybrid search (e.g. restrict to one service's chunks) at a poin
 operational cost of a second datastore is accepted in exchange for not fighting Postgres
 extensions for a core capability (retrieval) the whole reference application depends on.
 This is revisited if Qdrant's operational cost turns out to outweigh that benefit once
-real ingestion volume exists (Phase 6).
+real ingestion volume exists (Phase 7).
 
 ### 2. Async-first execution with a DAG-based Orchestration Engine
 
@@ -44,12 +44,12 @@ concurrently and enforcing per-resource (not global) concurrency limits.
 concurrency), closer to a basic ReAct loop.
 
 **Why not chosen as the only model**: a linear loop is genuinely simpler and is in fact
-what Phase 3–4 build first — but incident investigation has naturally parallel
+what Phase 4–5 build first — but incident investigation has naturally parallel
 sub-questions (e.g. "check service A's traces" and "check service B's metrics" don't
 depend on each other), and the research contribution (budget allocation across steps)
 is only interesting to measure once there's more than one step to allocate across
-concurrently. The DAG/concurrency model is adopted as the target architecture from Phase 7
-onward rather than retrofitted later, so Phases 3–6 are built against interfaces
+concurrently. The DAG/concurrency model is adopted as the target architecture from Phase 8
+onward rather than retrofitted later, so Phases 4–7 are built against interfaces
 (`Planner`, `Orchestrator`) that don't have to change shape when DAG execution lands.
 
 ### 3. Dual checkpointing: append-only event log + materialized state snapshot
@@ -100,19 +100,22 @@ doubles (Section 9, `ARCHITECTURE.md`) satisfy these interfaces for free, with n
 base class to maintain. Validated for real in Phase 2: every one of `agentforge.tools`'s
 adapters (Python function, REST, OpenAPI, MCP, database query) implements `Tool` purely
 by shape, registered as a plain `(ToolDefinition, handler)` pair — none of them subclass
-anything.
+anything. Validated again in Phase 3: `agentforge.models.providers`' adapters (OpenAI,
+Anthropic, local/OpenAI-compatible) implement `ModelProvider` the same way, and
+`ModelGateway` itself also satisfies `ModelProvider` purely by shape, so it composes
+with or substitutes for a bare adapter anywhere one is expected.
 
 ## Consequences
 
-- Operating three datastores (Postgres, Qdrant, Redis) from Phase 3 onward is more
+- Operating three datastores (Postgres, Qdrant, Redis) from Phase 4 onward is more
   infrastructure than a single-database design, accepted for the retrieval and ephemeral-
   state reasons above — but infra is still introduced per-phase (Qdrant isn't stood up
-  until Phase 6 actually needs it; Redis not until Phase 4), not all three on day one.
-- The DAG/concurrency model means Phases 3–4's simpler linear loop must be built against
+  until Phase 7 actually needs it; Redis not until Phase 5), not all three on day one.
+- The DAG/concurrency model means Phases 4–5's simpler linear loop must be built against
   the `Planner`/`Orchestrator` interfaces from the start, even though early phases don't
   yet exercise real concurrency — a small amount of apparent over-abstraction early,
   traded against not reshaping those interfaces later.
-- Keeping the Budget Controller a no-op/fixed-policy stub through Phases 3–11 (with a real
+- Keeping the Budget Controller a no-op/fixed-policy stub through Phases 4–11 (with a real
   adaptive implementation only in Phase 12) means the interface exists long before its
   real implementation — acceptable because the interface itself is cheap, and the
   alternative (adding it retroactively in Phase 12) would require re-touching every
