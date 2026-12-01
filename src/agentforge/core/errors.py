@@ -30,6 +30,47 @@ class ToolTimeoutError(ToolExecutionError):
     """A tool call did not complete within its allotted time."""
 
 
+class ToolValidationError(ToolExecutionError):
+    """A tool call's arguments or result did not match its declared JSON Schema."""
+
+
+class ToolPermissionError(ToolExecutionError):
+    """A tool call was rejected by permission enforcement (wrong level, disallowed
+    network access, host not on the allow-list).
+    """
+
+
+class ToolApprovalRequiredError(ToolExecutionError):
+    """A write/admin-level tool call needs human approval and none was given."""
+
+
+class ToolRateLimitError(ToolExecutionError):
+    """A tool call was rejected by rate limiting, either the tool's own upstream
+    service or AgentForge's own throttling of it.
+    """
+
+    def __init__(self, message: str, *, retry_after_seconds: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+class ToolNotFoundError(ToolExecutionError):
+    """No tool is registered under the requested name."""
+
+
+class ToolDependencyError(ToolExecutionError):
+    """A tool invocation's argument references could not be satisfied."""
+
+
+class GroundingViolationError(ToolDependencyError):
+    """An argument's `$ref` did not resolve to a real, already-recorded prior
+    invocation output. This is the anti-fabrication check: a value is only ever
+    treated as coming from a previous tool call when it is an explicit `$ref` marker
+    that resolves to something that actually happened — never inferred from a literal
+    that merely looks like a prior output (e.g. a string shaped like a commit SHA).
+    """
+
+
 class RetrievalError(AgentForgeError):
     """A retrieval step failed."""
 

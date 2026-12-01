@@ -5,15 +5,17 @@ agents. Its reference application is autonomous engineering-incident investigati
 against the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo).
 Its original research contribution is **adaptive, budget-aware agent execution**.
 
-**Status: Phase 5 (Embeddings & Hybrid RAG) done.** No agent, no LLM model calls exist
-yet. What exists today: the project scaffold (Phase 0), a config-driven ingestion
-pipeline (Phase 1) pulling real documents from five public sources, a chunking subsystem
-(Phase 4) with five comparable strategies, and a retrieval infrastructure (Phase 5) —
-embeddings, Qdrant indexing, and eight retrieval strategies (dense, sparse, hybrid,
-filtered, reranked, parent-child, query decomposition, multi-hop) — turning those chunks
-into a queryable, benchmarked knowledge base. See `docs/ROADMAP.md` for what each later
-phase adds, and `docs/ARCHITECTURE.md` for the target design everything here builds
-toward.
+**Status: Phase 2 (Universal Tool Execution Framework) and Phase 6 (Embeddings & Hybrid
+RAG) done** — Phases 3–5 and 7–12 not started. No multi-step agent loop, no LLM model
+calls exist yet. What exists today: the project scaffold (Phase 0), a config-driven
+ingestion pipeline (Phase 1) pulling real documents from five public sources, a reusable
+asynchronous tool execution engine (Phase 2) with five adapter kinds and seven real
+integrations, a chunking subsystem (Phase 5) with five comparable strategies, and a
+retrieval infrastructure (Phase 6) — embeddings, Qdrant indexing, and eight retrieval
+strategies (dense, sparse, hybrid, filtered, reranked, parent-child, query decomposition,
+multi-hop) — turning those chunks into a queryable, benchmarked knowledge base. See
+`docs/ROADMAP.md` for what each later phase adds, and `docs/ARCHITECTURE.md` for the
+target design everything here builds toward.
 
 ## Setup
 
@@ -82,7 +84,30 @@ Integration tests that hit the live sources for real are in `tests/integration/`
 are skipped by default (`pytest -m "not integration"`, the default — see
 `pyproject.toml`); run them explicitly with `uv run pytest -m integration`.
 
-## Document processing & chunking (Phase 4)
+## Tool execution framework (Phase 2)
+
+A reusable, typed, async engine for registering and invoking tools of any kind —
+Python functions, REST endpoints, OpenAPI specs, MCP servers, read-only database
+queries — with permission enforcement, approval for write operations, idempotency,
+retries/timeouts/backoff, and explicit `$ref`-based (never fabricated) dependencies
+between tool calls. See `docs/TOOLS.md` for the full design and how to register a new
+tool, and `docs/ROADMAP.md`'s Phase 2 entry for real test/bug numbers.
+
+```bash
+uv run agentforge tools list                               # every registered tool
+uv run agentforge tools inspect github_repository_search   # one tool's full schema
+uv run agentforge tools run github_repository_search --args '{"q": "opentelemetry"}'
+```
+
+Seven real integrations ship out of the box: knowledge retrieval (wraps the Phase 6
+retrieval stack below), GitHub repository search/issue retrieval/commit+diff retrieval,
+a read-only Postgres query tool, local source-code search, and local structured log
+queries. Unit tests use fakes and `httpx.MockTransport` (plus a vendored real OpenAPI
+spec snapshot); real integration tests (live GitHub API, a real local Postgres, a real
+local MCP stdio server) are in `tests/integration/`, marked `integration` and skipped
+by default.
+
+## Document processing & chunking (Phase 5)
 
 Chunks whatever Phase 1 already ingested — no network involved. Five strategies,
 comparable side-by-side; see `docs/CHUNKING_ANALYSIS.md` for real results, observed
@@ -102,9 +127,9 @@ vendored `cl100k_base` vocabulary (`src/agentforge/ingestion/chunking/data/`,
 `tests/fixtures/sample_corpus/` and `tests/unit/ingestion/test_sample_corpus_chunking.py`
 for the no-network fixture corpus and end-to-end test this enables.
 
-## Retrieval knowledge base (Phase 5)
+## Retrieval knowledge base (Phase 6)
 
-Embeds and indexes whatever Phase 4 already chunked, into Qdrant, then exposes eight
+Embeds and indexes whatever Phase 5 already chunked, into Qdrant, then exposes eight
 retrieval strategies plus a benchmark against a hand-verified query set. See
 `docs/RETRIEVAL_ANALYSIS.md` for real benchmark numbers, tradeoffs, and limitations.
 
@@ -119,7 +144,7 @@ uv run agentforge kb benchmark --k 5       # Recall@K/MRR/nDCG across all strate
 Omit `QDRANT_URL` and pass `--qdrant-path /some/local/dir` to any `kb` command instead,
 to run against an embedded-local Qdrant store with no server at all. Embedding models
 (`fastembed`, ONNX-based — no `torch`) download to `~/.cache/huggingface` on first use,
-outside the repo; not vendored, unlike Phase 4's tokenizer, since they're 100MB+ each.
+outside the repo; not vendored, unlike Phase 5's tokenizer, since they're 100MB+ each.
 
 Unit tests use deterministic fake embedders (zero network, zero real models — see
 `tests/fakes.py`); real-model tests are in `tests/integration/`, marked `integration`
@@ -134,19 +159,23 @@ curl localhost:8000/health
 ```
 
 `/health` reports `"not_configured"` for any of Postgres/Qdrant/Redis you haven't set
-a URL for, `"ok"`/`"unreachable"` for ones you have — see `.env.example`. Qdrant is now
-genuinely used (Phase 5's `kb` commands); Postgres/Redis remain unqueried by any code so
-far.
+a URL for, `"ok"`/`"unreachable"` for ones you have — see `.env.example`. Qdrant is
+genuinely used (Phase 6's `kb` commands) and Postgres is genuinely used (Phase 2's
+`postgres_query` tool, via `agentforge tools run postgres_list_tables`), though neither
+is queried by the `/health` endpoint's own code path yet; Redis remains unqueried by any
+code so far.
 
 ## Optional local infrastructure
 
 ```bash
-make compose-up    # postgres, qdrant, redis — none required yet
+make compose-up    # postgres, qdrant, redis — all optional; redis still unused
 make compose-down
 ```
 
 Container image tags are pinned (see `docker-compose.yml`, `Dockerfile`) and should
-be bumped deliberately, not left floating on `latest`.
+be bumped deliberately, not left floating on `latest`. Postgres is mapped to host port
+**5434**, not 5432 — real collisions with pre-existing native Postgres installs were
+found on a development machine; see the comment in `docker-compose.yml`.
 
 ## Project layout
 
@@ -154,18 +183,18 @@ be bumped deliberately, not left floating on `latest`.
 src/agentforge/
 ├── core/            # value objects, typed Protocol interfaces, errors, config, logging, health — implemented
 ├── api/             # FastAPI app (health/info only this phase) — implemented
-├── cli.py           # minimal CLI (version, healthcheck, ingest, chunks, kb) — implemented
+├── cli.py           # minimal CLI (version, healthcheck, ingest, chunks, kb, tools) — implemented
 ├── ingestion/       # connectors, parsers, pipeline, manifests/checkpoints/reports — implemented (Phase 1)
-│   ├── chunking/    # 5 chunking strategies, tokenizer, pipeline, analysis — implemented (Phase 4)
-│   └── embedding/   # providers, cache, indexer, Qdrant schema — implemented (Phase 5)
-├── retrieval/       # 8 retrieval strategies, context assembler, evaluation — implemented (Phase 5)
-├── agents/          # planning, orchestration, budget control — empty until Phase 2/6/11
-├── memory/          # episodic/semantic/session memory — empty until Phase 3/7
-├── tools/           # tool registry interfaces — empty until Phase 2/3
-├── models/          # model provider gateway — empty until Phase 2/8
-├── evaluation/      # golden-scenario evaluation harness — empty until Phase 10
-├── observability/   # event streaming, self-instrumentation — empty until Phase 9
-└── integrations/    # OTel Demo tool adapters — empty until Phase 2
+│   ├── chunking/    # 5 chunking strategies, tokenizer, pipeline, analysis — implemented (Phase 5)
+│   └── embedding/   # providers, cache, indexer, Qdrant schema — implemented (Phase 6)
+├── retrieval/       # 8 retrieval strategies, context assembler, evaluation — implemented (Phase 6)
+├── tools/           # registry, executor, 5 adapter kinds (Python/REST/OpenAPI/MCP/DB) — implemented (Phase 2)
+├── integrations/    # knowledge retrieval, GitHub, Postgres, source/log search tools — implemented (Phase 2)
+├── agents/          # planning, orchestration, budget control — empty until Phase 4/7/12
+├── memory/          # episodic/semantic/session memory — empty until Phase 4/8
+├── models/          # model provider gateway — empty until Phase 3/9
+├── evaluation/      # golden-scenario evaluation harness — empty until Phase 11
+└── observability/   # event streaming, self-instrumentation — empty until Phase 10
 ```
 
 "Empty until Phase N" packages contain only a docstring naming their future
@@ -179,9 +208,11 @@ responsibility — no placeholder classes or unused abstractions.
 - `docs/RESEARCH_PLAN.md` — the adaptive budget-aware execution research contribution
 - `docs/DATA_SOURCES.md` — every data source used (Phase 1's ingestion sources, verified;
   the eventual investigation agent's telemetry sources, design-only)
-- `docs/CHUNKING_ANALYSIS.md` — Phase 4's real chunking-strategy comparison, limitations,
+- `docs/TOOLS.md` — Phase 2's tool execution framework: how to register a new tool, the
+  `$ref` dependency mechanism, and the dependency graph's real (non-LLM) matching
+- `docs/CHUNKING_ANALYSIS.md` — Phase 5's real chunking-strategy comparison, limitations,
   and tradeoffs
-- `docs/RETRIEVAL_ANALYSIS.md` — Phase 5's real retrieval benchmark results, bugs found
+- `docs/RETRIEVAL_ANALYSIS.md` — Phase 6's real retrieval benchmark results, bugs found
   and fixed, and tradeoffs
 - `docs/adr/` — architecture decision records
 - `docs/progress-log.md` — dated, append-only record of what's actually been done

@@ -107,13 +107,115 @@ class RetrievalResult(BaseModel):
     """
 
 
-class ToolResult(BaseModel):
-    """The outcome of a single tool call."""
+ToolPermissionLevel = Literal["read_only", "write", "admin"]
+NetworkAccessPolicy = Literal["none", "allow_list", "unrestricted"]
+ToolSourceKind = Literal["python_function", "rest_api", "openapi", "mcp_server", "database_query"]
+ToolErrorCode = Literal[
+    "validation",
+    "permission_denied",
+    "approval_required",
+    "not_found",
+    "timeout",
+    "rate_limited",
+    "upstream_error",
+    "dependency_violation",
+    "internal",
+]
+ToolExecutionStatus = Literal[
+    "success", "failed", "timeout", "retrying", "awaiting_approval", "denied"
+]
 
+
+class ToolPermission(BaseModel):
+    """What a tool is allowed to do, and under what human oversight."""
+
+    level: ToolPermissionLevel
+    requires_approval: bool = False
+    network_access: NetworkAccessPolicy = "none"
+    allowed_hosts: list[str] = Field(default_factory=list)
+
+
+class ToolDefinition(BaseModel):
+    """A registered tool's full, typed shape: how to validate calls to it, what it's
+    allowed to do, and the execution policy (timeout/retries) it runs under.
+    """
+
+    name: str
+    description: str
+    source_kind: ToolSourceKind
+    input_schema: dict[str, Any]
+    """A JSON Schema (draft 2020-12), auto-generated from a Python function's
+    signature, lifted from an OpenAPI operation, or taken from an MCP tool's
+    `inputSchema` — never hand-maintained separately from the thing it describes.
+    """
+    output_schema: dict[str, Any] | None = None
+    permission: ToolPermission
+    idempotent: bool = False
+    timeout_seconds: float = 30.0
+    max_retries: int = 2
+    tags: list[str] = Field(default_factory=list)
+
+
+class ToolInvocation(BaseModel):
+    """A single requested call to a registered tool. An argument value is either a
+    literal, or an explicit `{"$ref": "invocation:<id>.output.<field path>"}` marker
+    naming a prior invocation's output field — the only mechanism by which one tool
+    call's output ever feeds another's input. A literal is never silently reinterpreted
+    as a reference, however plausible it looks (see `GroundingViolationError`).
+    """
+
+    invocation_id: str
+    tool_name: str
+    arguments: dict[str, Any]
+    idempotency_key: str | None = None
+    pre_approved: bool = False
+    requested_at: datetime
+
+
+class ToolError(BaseModel):
+    """A structured tool failure, carrying enough information for a caller to decide
+    whether retrying makes sense.
+    """
+
+    code: ToolErrorCode
+    message: str
+    retryable: bool
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class ToolResult(BaseModel):
+    """The outcome of a single tool call, including its provenance (which `$ref`
+    arguments resolved to which prior invocations) and execution bookkeeping.
+    """
+
+    invocation_id: str
     tool_name: str
     ok: bool
     output: dict[str, Any] = Field(default_factory=dict)
-    error: str | None = None
+    error: ToolError | None = None
+    latency_seconds: NonNegativeFloat
+    attempt: NonNegativeInt = 1
+    idempotent_hit: bool = False
+    resolved_refs: dict[str, str] = Field(default_factory=dict)
+    """Maps an argument path (e.g. `"repo"`) to the `$ref` string it was resolved
+    from, for every argument that was a reference rather than a literal.
+    """
+
+
+class ToolExecutionTrace(BaseModel):
+    """An audit record of one invocation attempt. `redacted_arguments` has already
+    had secret-shaped values stripped (see `tools.redaction`) before this is ever
+    constructed — nothing upstream of this model ever sees unredacted secrets logged.
+    """
+
+    invocation_id: str
+    tool_name: str
+    status: ToolExecutionStatus
+    started_at: datetime
+    finished_at: datetime | None = None
+    attempt: NonNegativeInt
+    redacted_arguments: dict[str, Any]
+    error: ToolError | None = None
 
 
 PlanNodeStatus = Literal["pending", "running", "done", "failed", "skipped"]

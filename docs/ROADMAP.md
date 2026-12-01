@@ -11,27 +11,33 @@ that actually uses it, never ahead of need.
 
 **Reordering note**: the original roadmap put ingestion at (old) Phase 3, after a
 demo-specific agent loop; Phase 1 moved it to the front, splitting ingestion from
-embeddings/hybrid-retrieval. This phase splits further: document processing & chunking
-is now its own Phase 4, since it's a real subsystem in its own right (five chunking
-strategies, not a one-line step inside "embeddings"), and "Embeddings & hybrid RAG"
-(now Phase 5) will consume this phase's chunk output rather than re-chunking. Phases
-6–11 below are the prior Phases 5–10, renumbered; their scope is otherwise unchanged.
-See `docs/progress-log.md`'s Phase 4 entry for the full reasoning.
+embeddings/hybrid-retrieval. A later phase split further: document processing & chunking
+became its own phase, since it's a real subsystem in its own right (five chunking
+strategies, not a one-line step inside "embeddings"), and "Embeddings & hybrid RAG" was
+renumbered to consume that phase's chunk output rather than re-chunking. This phase adds
+a second split: a standalone, reusable tool execution framework is now its own Phase 2,
+inserted ahead of "OTel Demo environment + minimal tool-using agent" (now Phase 3) since
+a tool-using agent needs a registry/executor to exist first rather than building one
+ad hoc. The old Phase 3's title dropped "+ universal tool registry" — that registry is
+now Phase 2's, and Phase 4 (renumbered) consumes it rather than building its own. Every
+phase from the old Phase 2 onward shifted by one. See `docs/progress-log.md`'s Phase 2
+and Phase 4 entries for the full reasoning behind both splits.
 
 | # | Phase | Status |
 |---|---|---|
 | 0 | Foundations | **Done** |
 | 1 | Data ingestion pipeline | **Done** |
-| 2 | OTel Demo environment + minimal tool-using agent | Not started |
-| 3 | Multi-step reasoning + universal tool registry | Not started |
-| 4 | Document processing & chunking | **Done** |
-| 5 | Embeddings & hybrid RAG | **Done** |
-| 6 | DAG planning & dynamic replanning | Not started |
-| 7 | Persistent memory & context management | Not started |
-| 8 | Multi-model gateway | Not started |
-| 9 | Observability | Not started |
-| 10 | Evaluation harness | Not started |
-| 11 | Adaptive budget-aware execution (research contribution) | Not started |
+| 2 | Universal tool execution framework | **Done** |
+| 3 | OTel Demo environment + minimal tool-using agent | Not started |
+| 4 | Multi-step reasoning | Not started |
+| 5 | Document processing & chunking | **Done** |
+| 6 | Embeddings & hybrid RAG | **Done** |
+| 7 | DAG planning & dynamic replanning | Not started |
+| 8 | Persistent memory & context management | Not started |
+| 9 | Multi-model gateway | Not started |
+| 10 | Observability | Not started |
+| 11 | Evaluation harness | Not started |
+| 12 | Adaptive budget-aware execution (research contribution) | Not started |
 
 ---
 
@@ -87,10 +93,67 @@ small file/directory via the GitHub API), never a full clone.
 under `data/processed/`, kept separate from `data/raw/`'s downloaded bytes; both
 subtrees are gitignored).
 
-### Phase 2 — OTel Demo environment + minimal tool-using agent
+### Phase 2 — Universal tool execution framework
+
+**Scope**: A reusable, typed, asynchronous tool execution engine — not tied to the
+OTel Demo or any one agent loop — covering five tool mechanisms (Python functions, REST
+APIs, OpenAPI specs, MCP servers, read-only database queries). Typed models in `core`
+(`ToolDefinition`, `ToolInvocation`, `ToolResult`, `ToolError`, `ToolPermission`,
+`ToolExecutionTrace`); automatic JSON Schema generation; input/output validation;
+async execution with timeouts, bounded exponential-backoff retry, and rate-limit
+handling; parallel execution of independent invocations via a topological sort over
+explicit `$ref` dependencies; a deterministic (structural, not LLM-semantic) tool
+dependency graph; permission enforcement, human approval for write operations, and
+idempotency; secret redaction and execution auditing before anything is traced or
+logged. Seven real integrations: knowledge retrieval (wraps Phase 5/6's retrieval
+stack), GitHub repository search/issue retrieval/commit+diff retrieval, a read-only
+Postgres query tool, local source-code search, and local structured log queries.
+`agentforge tools {list,inspect,run}` CLI commands.
+
+**Exit criteria — met, with real numbers**:
+- 62 new unit tests (353 total project-wide) covering every scenario the request named
+  explicitly: invalid schemas, dependency violations (fabricated/unresolved `$ref`s),
+  failed tools exhausting bounded retries, timeouts, duplicate (idempotent) requests,
+  and unauthorized (approval-required) actions — against fakes for the engine itself,
+  and `httpx.MockTransport` + a vendored real OpenAPI spec snapshot for the REST/OpenAPI
+  adapters.
+- 14 new integration tests, all run for real this phase: GitHub repository search/issue
+  list/commit list+get against the live GitHub API (including a `$ref`-chained
+  commit-list-into-commit-get call); a real local MCP server (official `mcp` SDK,
+  genuine stdio subprocess, not a mock) for tool discovery and invocation; a real
+  Postgres container, including a genuine `START TRANSACTION READ ONLY` rejecting a
+  write that bypassed the tool's own SQL-template guard; source-code search and log
+  query against the real data Phase 1 ingested; knowledge retrieval against the real
+  Phase 5/6 hybrid retrieval stack.
+- `ruff check`/`format --check` and `mypy --strict` clean.
+- Two real, unrelated port collisions found and fixed on the development machine: a
+  native Homebrew Postgres already owned `localhost:5432`, and a *second*, separate
+  native Postgres 18 install already owned `localhost:5433` — `docker-compose.yml`'s
+  Postgres service now maps to host port 5434, verified free via `lsof` before use, with
+  both prior collisions documented inline so the mapping isn't "fixed" back into a third
+  collision later.
+- One real CLI bug found and fixed while exercising the CLI by hand against live
+  services: `agentforge tools run <unknown-tool>` printed a raw Python traceback instead
+  of the same clean `{"error": ...}` JSON `tools inspect` already gave for the same
+  situation — `_cmd_tools_run` now catches `ToolNotFoundError` explicitly.
+- `GroundingViolationError` (the anti-fabrication mechanism) was extended during testing
+  to support indexing into list-valued output fields (e.g. `invocation:id.output.
+  commits.0.sha`), needed for the real GitHub commit-list-into-commit-get test — a
+  literal is still never reinterpreted as a reference, only an explicit `$ref` is ever
+  resolved, now including through lists as well as dicts.
+- `docs/TOOLS.md` documents the open/closed registration mechanism: a new tool is added
+  by writing one adapter-builder call and registering it in
+  `integrations/registry_setup.py`, with no change to `tools/executor.py` required.
+
+**Infra introduced**: none new (reuses Phase 0's docker-compose Postgres, now on host
+port 5434 — see above — and Phase 5/6's Qdrant); `asyncpg`, `mcp`, and `jsonschema`
+added as dependencies, each spiked and verified installable/working before being added.
+
+### Phase 3 — OTel Demo environment + minimal tool-using agent
 
 **Scope**: Stand up the OpenTelemetry Demo via docker-compose. Build read-only tool
-adapters confirmed against the running demo (trace query, metric query, log query, source
+integrations, registered through Phase 2's universal tool registry rather than invented
+ad hoc, confirmed against the running demo (trace query, metric query, log query, source
 reader — exact backends per `DATA_SOURCES.md`, confirmed not assumed). A single-step
 agent loop: one `ModelProvider` implementation (one frontier model), one tool call, one
 model call, no planning/retrieval/memory yet. Persist the run in PostgreSQL. One FastAPI
@@ -106,21 +169,21 @@ endpoint to submit an investigation and one to fetch its result.
 
 **Infra introduced**: PostgreSQL, OTel Demo (docker-compose).
 
-### Phase 3 — Multi-step reasoning + universal tool registry
+### Phase 4 — Multi-step reasoning
 
-**Scope**: Replace the single tool call with a ReAct-style loop over multiple steps. Add
-the formal `Tool Registry` (typed registration/discovery per `ARCHITECTURE.md` Section 2),
-so tools are declared once and discovered, not hard-wired into the loop. Add Redis-backed
-session memory (the run's in-flight scratchpad) — the first real use of Redis, introduced
-here because this is the first phase that needs it.
+**Scope**: Replace the single tool call with a ReAct-style loop over multiple steps,
+discovering and invoking tools through Phase 2's `ToolRegistry`/`ToolExecutor` (already
+built, not reinvented here). Add Redis-backed session memory (the run's in-flight
+scratchpad) — the first real use of Redis, introduced here because this is the first
+phase that needs it.
 
 **Exit criteria**: a multi-tool investigation (e.g. trace query → source read → metric
-query) completes in one run, with each step visible in the persisted event log; tool
-registry supports registering a new tool without touching the orchestration loop.
+query) completes in one run, with each step visible in the persisted event log, using
+Phase 2's tool execution framework end to end (no parallel/ad hoc tool-calling path).
 
 **Infra introduced**: Redis.
 
-### Phase 4 — Document processing & chunking
+### Phase 5 — Document processing & chunking
 
 **Scope**: Document-type-aware processing and chunking of Phase 1's ingested
 `Document`s (markdown, HTML, technical docs, Python source, other source code,
@@ -134,7 +197,7 @@ children). Configurable chunk size/overlap/min/max tokens, content filtering, an
 cross-document deduplication. `chunks.jsonl` + a `ChunkingReport` per `(source,
 strategy)`. `agentforge chunks {list-strategies,run,analyze}` CLI commands — `analyze`
 is the token-length-distribution/duplicate-rate/throughput/storage analysis report.
-No embeddings, no vector store, no agent reasoning — deferred to Phase 5.
+No embeddings, no vector store, no agent reasoning — deferred to Phase 6.
 
 **Exit criteria — met, with real numbers**:
 - All 5 strategies ran via `--compare` against the five real Phase 1 sources with
@@ -160,9 +223,9 @@ No embeddings, no vector store, no agent reasoning — deferred to Phase 5.
 `documents.jsonl`; the `cl100k_base` tokenizer vocabulary is vendored locally —
 ~1.6MB, committed — specifically so token counting never needs network access).
 
-### Phase 5 — Embeddings & hybrid RAG
+### Phase 6 — Embeddings & hybrid RAG
 
-**Scope**: Build on Phase 4's chunks (not re-chunking from scratch): a local open-weight
+**Scope**: Build on Phase 5's chunks (not re-chunking from scratch): a local open-weight
 embedding provider (`fastembed`, ONNX-based) + an optional hosted-API provider; Qdrant
 indexing with incremental updates, embedding caching, and index version tracking; eight
 retrieval strategies (dense, sparse/BM25, hybrid via RRF, metadata-filtered, cross-
@@ -172,13 +235,13 @@ MRR/nDCG evaluation against a hand-verified query set.
 
 **Design deviation from the original sketch above, decided during implementation**: the
 "lexical half into Postgres `tsvector`" idea from this doc's original draft was replaced
-with a Qdrant-native sparse (BM25-compatible) vector instead — this is what the Phase 5
+with a Qdrant-native sparse (BM25-compatible) vector instead — this is what the Phase 6
 request actually specified ("implement a BM25-compatible sparse retrieval backend" via
 Qdrant), and it avoids introducing Postgres as new infra for a capability Qdrant's named
 sparse vectors already provide natively. No Postgres was added this phase.
 
 **Exit criteria — met, with real numbers**:
-- All five Phase 1/4 sources' chunks (1,246 total) indexed into Qdrant for real, both
+- All five Phase 1/5 sources' chunks (1,246 total) indexed into Qdrant for real, both
   against an embedded-local store and a real `qdrant/qdrant:v1.20.2` server via
   docker-compose — identical retrieval results from both.
 - A 20-query hand-verified benchmark (`configs/eval/retrieval_queries.yaml`) compared
@@ -200,7 +263,7 @@ sparse vectors already provide natively. No Postgres was added this phase.
 **Infra introduced**: Qdrant (docker-compose, bumped from the Phase 0 placeholder pin
 `v1.11.0` to `v1.20.2` to match the `qdrant-client` library version actually used).
 
-### Phase 6 — DAG planning & dynamic replanning
+### Phase 7 — DAG planning & dynamic replanning
 
 **Scope**: Replace the fixed step sequence with a real `Planner` that builds a DAG from a
 goal and revises it when new evidence changes the picture (`replan`). Orchestration
@@ -212,11 +275,11 @@ produces a visibly revised DAG (not just a longer linear chain); a forced mid-ru
 and resume reaches the same final state without double-executing or double-spending
 budget on any node.
 
-**Infra introduced**: none new (uses Postgres from Phase 2).
+**Infra introduced**: none new (uses Postgres from Phase 3).
 
-### Phase 7 — Persistent memory & context management
+### Phase 8 — Persistent memory & context management
 
-**Scope**: Episodic memory (already partially present since Phase 2's persistence) and
+**Scope**: Episodic memory (already partially present since Phase 3's persistence) and
 semantic memory (distilled facts, written to Qdrant + Postgres) as first-class, queryable
 stores. Token-aware context assembly: summarization/trimming strategy for what actually
 goes into a model call's prompt, so investigations aren't bounded by a single model's
@@ -229,7 +292,7 @@ visible in the event log (not silent).
 
 **Infra introduced**: none new.
 
-### Phase 8 — Multi-model gateway
+### Phase 9 — Multi-model gateway
 
 **Scope**: A second `ModelProvider` implementation — an open-weight model (hosted or
 local, decided when this phase is actually planned, not guessed now) — plus routing and
@@ -243,10 +306,10 @@ the other without the run failing outright.
 **Infra introduced**: none new (provider-dependent — a local open-weight model might add
 a GPU-serving dependency, decided at plan time for this phase).
 
-### Phase 9 — Observability
+### Phase 10 — Observability
 
 **Scope**: Real-time streaming of the structured events already being written to
-`run_events` (Phase 2+), fanned out via Redis pub/sub to SSE/WebSocket API clients. A
+`run_events` (Phase 3+), fanned out via Redis pub/sub to SSE/WebSocket API clients. A
 run-replay capability (CLI or minimal UI) that reconstructs a run's timeline from
 `run_events` alone.
 
@@ -254,9 +317,9 @@ run-replay capability (CLI or minimal UI) that reconstructs a run's timeline fro
 in order; replaying a completed run from stored events alone reproduces the same timeline
 shown live.
 
-**Infra introduced**: none new (Redis pub/sub, using the Redis from Phase 3).
+**Infra introduced**: none new (Redis pub/sub, using the Redis from Phase 4).
 
-### Phase 10 — Evaluation harness
+### Phase 11 — Evaluation harness
 
 **Scope**: Golden incident scenarios manufactured via the OTel Demo's feature-flag fault
 injection (the eval-mode-only tool from `ARCHITECTURE.md` Section 8), each with a recorded
@@ -270,15 +333,15 @@ actually runs it.
 
 **Infra introduced**: none new.
 
-### Phase 11 — Adaptive budget-aware execution (research contribution)
+### Phase 12 — Adaptive budget-aware execution (research contribution)
 
 **Scope**: The `BudgetController` interface (declared since Phase 0, unimplemented until
 now) gets a real implementation that allocates/reallocates token/$/time budget across
 plan nodes based on estimated node value and remaining budget, choosing model tier
-(Phase 8's gateway) and retrieval depth (Phase 5's hybrid retrieval) accordingly. Full
+(Phase 9's gateway) and retrieval depth (Phase 6's hybrid retrieval) accordingly. Full
 experimental design in `RESEARCH_PLAN.md`.
 
-**Exit criteria**: an empirical comparison, using Phase 10's harness, of adaptive budget
+**Exit criteria**: an empirical comparison, using Phase 11's harness, of adaptive budget
 allocation against the fixed-budget baselines defined in `RESEARCH_PLAN.md`, on accuracy-
 per-dollar and accuracy-per-second — reported as whatever the numbers actually say,
 including a null or negative result if that's what happens.

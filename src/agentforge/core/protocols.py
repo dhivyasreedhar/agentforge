@@ -6,9 +6,10 @@ AgentForge base class, only to match a shape.
 Most of these have no concrete implementation yet — defining the interface with no
 implementation is not a placeholder: a `Protocol` makes no claim about behavior, only
 about shape, so there is nothing here that could be mistaken for working
-functionality. `Retriever` and `Reranker` are the exception as of Phase 5: real
-implementations now live in `agentforge.retrieval` (dense/sparse/hybrid/filtered/
-reranking/parent-child/query-decomposition/multi-hop).
+functionality. `Retriever` and `Reranker` are implemented as of Phase 5 in
+`agentforge.retrieval` (dense/sparse/hybrid/filtered/reranking/parent-child/query-
+decomposition/multi-hop); `Tool` is implemented as of Phase 2 in `agentforge.tools`
+(`ToolRegistry`/`ToolExecutor` and the adapters under `agentforge.tools.adapters`).
 """
 
 from __future__ import annotations

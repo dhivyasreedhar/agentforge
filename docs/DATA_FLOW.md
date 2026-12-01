@@ -133,11 +133,11 @@ Walkthrough, by subsystem boundary crossed:
    Tools don't know about the Model Gateway).
 5. **Orchestration → Memory**: every node's result is appended to the episodic record
    immediately; distilled semantic facts are written once, at run end (not per node — this
-   is a deliberate simplification until Phase 7 defines distillation in detail).
+   is a deliberate simplification until Phase 8 defines distillation in detail).
 6. **Orchestration → PostgreSQL**: the checkpoint after every node (Section 6 of
    `ARCHITECTURE.md`) — both the append-only event and the `run_state` snapshot write.
 7. **Orchestration → Observability**: structured events at run and node granularity,
-   published for live streaming (Phase 9) and available immediately for free from
+   published for live streaming (Phase 10) and available immediately for free from
    `run_events` even before streaming exists.
 8. **Final report**: assembled from the Plan's final state + episodic memory; any node
    that ended `failed`/`skipped`, or a `budget_exhausted` run status, is included in the
@@ -145,7 +145,7 @@ Walkthrough, by subsystem boundary crossed:
 
 ## Evaluation-harness flow (cross-cutting, summarized)
 
-The Evaluation Harness (Phase 10) drives this same investigation flow, but: (a) the goal and
+The Evaluation Harness (Phase 11) drives this same investigation flow, but: (a) the goal and
 plan are seeded from a `GoldenScenario` whose ground-truth root cause was manufactured via
 the feature-flag fault-injection tool (eval-mode-only, per `ARCHITECTURE.md` Section 8),
 and (b) the final report is scored against that ground truth and recorded, rather than

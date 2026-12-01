@@ -23,7 +23,14 @@ services:
       POSTGRES_PASSWORD: agentforge
       POSTGRES_DB: agentforge
     ports:
-      - "5432:5432"
+      # Host port 5434, not 5432 (or 5433) — real collisions were found and verified
+      # in Phase 2: a pre-existing native Homebrew Postgres service already owns
+      # localhost:5432 on this development machine, and a second, separate native
+      # Postgres 18 install already owns 5433 — both silently intercept connections
+      # meant for this container, producing a confusing "role does not exist" error
+      # even though the role exists inside the container. Verify with `lsof -i :<port>`
+      # before ever changing this mapping again; never remap it to 5432 or 5433.
+      - "5434:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:

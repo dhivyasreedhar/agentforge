@@ -339,3 +339,116 @@ gap is the actual point of the embedding cache.
 - `httpx`'s request-level logging is verbose against a real Qdrant server, requiring
   ANSI-code stripping to parse piped CLI output as clean JSON — a real rough edge hit
   while testing, not yet cleaned up.
+
+## 2026-11-30 — Phase 2: Universal tool execution framework
+
+**Roadmap insertion**: a standalone, reusable tool execution framework is now its own
+Phase 2, inserted ahead of "OTel Demo environment + minimal tool-using agent" (now
+Phase 3) — a tool-using agent needs a registry/executor to exist first rather than
+building one ad hoc inside the agent loop. Old Phase 3's title dropped "+ universal
+tool registry" (now redundant — that registry is Phase 2's); old Phases 2–11 became
+3–12. `docs/ROADMAP.md` rewritten; `docs/ARCHITECTURE.md`, `docs/DATA_FLOW.md`,
+`docs/RESEARCH_PLAN.md`, `AGENTS.md`, `README.md`, and the ADR had every phase-number
+cross-reference (including range expressions like "Phases 2–10") checked and updated
+individually — the same reconciliation this project already did once for Phase 4's
+insertion.
+
+**What was built**: six typed models in `core.models` (`ToolPermission`,
+`ToolDefinition`, `ToolInvocation`, `ToolError`, `ToolResult` — enriched in place, same
+precedent as `RetrievedChunk`→`RetrievalResult` — and `ToolExecutionTrace`); seven new
+exceptions in `core.errors` (`ToolValidationError`, `ToolPermissionError`,
+`ToolApprovalRequiredError`, `ToolRateLimitError`, `ToolNotFoundError`,
+`ToolDependencyError`, and `GroundingViolationError` — the anti-fabrication mechanism:
+raised whenever an argument's `$ref` doesn't resolve to a real, already-recorded
+successful invocation output, so a literal is never silently treated as a prior tool's
+output no matter how plausible it looks). New `tools/` package: `schema.py` (JSON
+Schema from a Python function's signature via `pydantic.create_model`), `redaction.py`
+(secret-shaped argument values stripped before any trace is built), `invocation_store.py`
+(in-memory store backing idempotency and `$ref` resolution), `approval.py`
+(`ApprovalPolicy` protocol; `AutoDenyApprovalPolicy` default, `CliPromptApprovalPolicy`
+for real interactive use), `dependency_graph.py` (deterministic output→input field
+matching by JSON type + name/alias — explicitly not LLM-semantic, documented as such),
+`executor.py` (`ToolExecutor`: resolves `$ref`s including list indices, validates I/O
+via `jsonschema`, enforces permission/approval/idempotency, retries with exponential
+backoff + jitter under a timeout, records a `ToolExecutionTrace` per attempt;
+`invoke_many()` topologically sorts invocations by their `$ref` edges and runs each
+level concurrently via `asyncio.gather`), `registry.py` (`ToolRegistry`: register/get/
+list/discover by keyword+tag+kind), and `adapters/` with one builder per
+`ToolSourceKind` (`python_function.py`, `rest_api.py`, `openapi.py` — parses a real
+OpenAPI 3.x doc into one tool per GET operation, `mcp_server.py` — a real client via the
+official `mcp` SDK's stdio transport, `database_query.py` — SQL-template guard +
+`START TRANSACTION READ ONLY`). New `integrations/` package with seven real tools:
+`knowledge_retrieval.py` (wraps Phase 5/6's `build_retrieval_stack`, lazily — the real
+Qdrant/embedding stack is only constructed on first call), `github_search.py`,
+`github_issues.py`, `github_commits.py` (real GitHub REST calls, same auth/rate-limit
+convention as `GitHubApiConnector`), `postgres_query.py` (queries the real, always-
+present `information_schema.tables` rather than an invented table), `source_code_search.py`
+(sandboxed regex/substring search under `data/raw/`), `log_query.py` (filtered query
+over the real ingested Linux structured-log sample), and `registry_setup.py`
+(`build_default_registry` — the one place a new integration gets wired in). CLI gained
+`tools {list,inspect,run}`.
+
+**Dependencies verified before being added** (each spiked standalone first): `asyncpg`
+0.32.0, `mcp` 2.3.0 (official SDK — v2 renamed `FastMCP` to `MCPServer`, at
+`mcp.server.mcpserver.MCPServer`), `jsonschema` 4.26.0, plus `types-jsonschema` (dev)
+and a `[[tool.mypy.overrides]]` entry for `asyncpg` (ships no stubs, and no
+`types-asyncpg` package exists on PyPI).
+
+**Two real, unrelated port collisions found and fixed on the development machine**: a
+native Homebrew Postgres already owned `localhost:5432` (found while first wiring up
+the Postgres tool, via `lsof -i :5432`); remapping to the seemingly-obvious next port,
+5433, hit a *second*, separate native Postgres 18 install already listening there too
+(`/Library/PostgreSQL/18`, found via `lsof -i :5433` after the first remap failed to
+bind). `docker-compose.yml`'s Postgres service now maps to host port **5434**, verified
+free via `lsof` before use, with both prior collisions documented inline specifically so
+the mapping isn't "fixed" into a third collision later. Neither native Postgres
+install was touched.
+
+**One real CLI bug found and fixed while exercising the CLI by hand against live
+services**: `agentforge tools run <unknown-tool>` printed a raw Python traceback
+(`ToolNotFoundError` propagating out of `asyncio.run`) instead of the same clean
+`{"error": ...}` JSON `tools inspect` already gave for the identical situation.
+`_cmd_tools_run` now catches `ToolNotFoundError` explicitly and returns exit code 1
+with structured JSON, matching every other CLI error path.
+
+**One real engine gap found and fixed while writing the GitHub `$ref`-chaining
+integration test**: `_resolve_ref` could only navigate dict keys, so a `$ref` like
+`invocation:list-1.output.commits.0.sha` (indexing into a list-valued output field —
+exactly what chaining "list commits" into "get commit" needs) raised a spurious
+`GroundingViolationError`. Extended to support numeric path segments as list indices
+(with an explicit out-of-range check, still raising `GroundingViolationError` rather
+than a bare `IndexError`), covered by both a deterministic unit test and the real
+GitHub integration test.
+
+**Actual verification results** (all run for real this session):
+
+| Check | Result |
+|---|---|
+| `ruff check`/`format --check`, `mypy --strict` | Pass |
+| Unit tests | **353 passed** project-wide (62 new), 0 failed — covering every scenario the request named explicitly: invalid schemas, dependency violations, failed tools exhausting retries, timeouts, duplicate (idempotent) requests, and unauthorized (approval-required) actions |
+| Integration tests | **26 passed** (12 existing + 14 new) — real GitHub API (repo search, issue list, commit list+get, and a `$ref`-chained commit-list-into-commit-get call), a real local MCP server over genuine stdio (not a mock), a real Postgres container including a genuine `START TRANSACTION READ ONLY` rejecting a write that bypassed the tool's own guard, real on-disk Phase 1 data (source search, log query), and the real Phase 5/6 retrieval stack (knowledge retrieval) |
+| `agentforge tools list/inspect/run` exercised by hand against live services | **Pass** — GitHub search, GitHub issue/commit tools, and `postgres_list_tables` against the real compose Postgres all returned real data; the unknown-tool error path is what surfaced the CLI bug above |
+
+**Limitations / honestly reported**:
+
+- The tool dependency graph (`dependency_graph.build_dependency_graph`) is deterministic
+  structural (JSON type + field-name/alias) matching, not LLM- or embedding-based
+  semantic similarity — same honesty convention as Phase 6's rule-based query
+  decomposition. It will miss a genuine match between differently-named fields not on
+  its small fixed alias list, and — by design — never auto-wires a `$ref` on its own;
+  only an explicit `$ref` ever moves data between tool calls.
+- `database_query`/`postgres_query` opens one fresh `asyncpg` connection per call rather
+  than pooling — proportional to this phase, where exactly one example query tool
+  exists; a connection pool is future work once there are enough database tools to
+  justify one.
+- The REST/OpenAPI adapter only retries on `ToolRateLimitError` and timeout, not on a
+  generic 5xx — a deliberate scope decision (the request's explicit retry/backoff/
+  rate-limit scenarios are both covered), not an oversight; a broader "retryable 5xx"
+  policy is straightforward to add later if a real integration needs it.
+- `InvocationStore` is in-memory only, so idempotency and `$ref` resolution don't survive
+  a process restart — explicitly no new persistent DB was added this phase, matching the
+  project's "infra proportional to the phase" convention.
+- The OpenAPI adapter supports only `path`/`query` parameters (no request bodies,
+  headers, or cookies) and defaults to registering only `GET` operations — intentional:
+  genuinely read-only auto-registration, not a gap discovered after the fact. Write
+  operations need permission/approval wiring supplied explicitly by the caller.

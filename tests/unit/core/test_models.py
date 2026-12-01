@@ -57,9 +57,12 @@ def test_budget_rejects_negative_total() -> None:
 
 
 def test_tool_result_defaults() -> None:
-    result = ToolResult(tool_name="noop", ok=True)
+    result = ToolResult(invocation_id="inv-1", tool_name="noop", ok=True, latency_seconds=0.0)
     assert result.output == {}
     assert result.error is None
+    assert result.attempt == 1
+    assert result.idempotent_hit is False
+    assert result.resolved_refs == {}
 
 
 def test_plan_node_depends_on_defaults_empty() -> None:

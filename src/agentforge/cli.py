@@ -1,8 +1,9 @@
 """Minimal CLI entry point: `agentforge version`, `agentforge healthcheck`,
 `agentforge ingest {list-sources,run,stats}` for the Phase 1 ingestion pipeline,
 `agentforge chunks {list-strategies,run,analyze}` for the Phase 4 chunking
-subsystem, and `agentforge kb {index,query,benchmark}` for the Phase 5 retrieval
-infrastructure.
+subsystem, `agentforge kb {index,query,benchmark}` for the Phase 5 retrieval
+infrastructure, and `agentforge tools {list,inspect,run}` for the Phase 2 universal
+tool execution framework.
 """
 
 from __future__ import annotations
@@ -13,13 +14,16 @@ import json
 import resource
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 from agentforge import __version__
 from agentforge.core.config import Settings, get_settings
+from agentforge.core.errors import ToolNotFoundError
 from agentforge.core.health import timed_check_health
 from agentforge.core.logging import configure_logging
-from agentforge.core.models import RetrievalResult
+from agentforge.core.models import RetrievalResult, ToolExecutionTrace, ToolInvocation, ToolResult
 from agentforge.core.protocols import Retriever
 from agentforge.ingestion.chunking.analysis import analyze_run, discover_runs
 from agentforge.ingestion.chunking.pipeline import ChunkingPipeline
@@ -36,8 +40,11 @@ from agentforge.ingestion.embedding.selection import list_ingested_sources, sele
 from agentforge.ingestion.manifest import IngestionManifest
 from agentforge.ingestion.pipeline import IngestionPipeline
 from agentforge.ingestion.report import IngestionReport
+from agentforge.integrations.github_common import build_github_client
+from agentforge.integrations.registry_setup import build_default_registry
 from agentforge.retrieval.evaluation import EvalQuery, build_eval_report, load_eval_queries
 from agentforge.retrieval.factory import build_retrieval_stack
+from agentforge.tools.executor import ToolExecutor
 
 DEFAULT_INGESTION_CONFIG = Path("configs/ingestion/sources.yaml")
 DEFAULT_EVAL_CONFIG = Path("configs/eval/retrieval_queries.yaml")
@@ -279,6 +286,68 @@ def _cmd_kb_benchmark(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_tools_list(_args: argparse.Namespace) -> int:
+    settings = get_settings()
+    registry = build_default_registry(settings)
+    definitions = sorted(registry.list_definitions(), key=lambda d: d.name)
+    print(json.dumps([d.model_dump(mode="json") for d in definitions], indent=2))
+    return 0
+
+
+def _cmd_tools_inspect(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    registry = build_default_registry(settings)
+    try:
+        definition = registry.get(args.name).definition
+    except ToolNotFoundError as exc:
+        print(json.dumps({"error": str(exc)}, indent=2))
+        return 1
+    print(json.dumps(definition.model_dump(mode="json"), indent=2))
+    return 0
+
+
+async def _run_tool(args: argparse.Namespace) -> tuple[ToolResult, list[ToolExecutionTrace]]:
+    settings = get_settings()
+    client = build_github_client(settings)
+    try:
+        registry = build_default_registry(settings, github_client=client)
+        executor = ToolExecutor(registry)
+        arguments = json.loads(args.args) if args.args else {}
+        invocation = ToolInvocation(
+            invocation_id=str(uuid4()),
+            tool_name=args.name,
+            arguments=arguments,
+            idempotency_key=args.idempotency_key,
+            pre_approved=args.approve,
+            requested_at=datetime.now(UTC),
+        )
+        result = await executor.execute(invocation)
+        traces = executor.store.get_traces(invocation.invocation_id)
+        return result, traces
+    finally:
+        await client.aclose()
+
+
+def _cmd_tools_run(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    configure_logging(settings)
+    try:
+        result, traces = asyncio.run(_run_tool(args))
+    except ToolNotFoundError as exc:
+        print(json.dumps({"error": str(exc)}, indent=2))
+        return 1
+    print(
+        json.dumps(
+            {
+                "result": result.model_dump(mode="json"),
+                "traces": [t.model_dump(mode="json") for t in traces],
+            },
+            indent=2,
+        )
+    )
+    return 0 if result.ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agentforge", description="AgentForge CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -390,6 +459,29 @@ def build_parser() -> argparse.ArgumentParser:
     kb_benchmark_parser.add_argument("--eval-config", default=str(DEFAULT_EVAL_CONFIG))
     kb_benchmark_parser.add_argument("--qdrant-path", default=None)
     kb_benchmark_parser.set_defaults(func=_cmd_kb_benchmark)
+
+    tools_parser = subparsers.add_parser(
+        "tools", help="universal tool execution framework (Phase 2)"
+    )
+    tools_subparsers = tools_parser.add_subparsers(dest="tools_command", required=True)
+
+    tools_list_parser = tools_subparsers.add_parser("list", help="list every registered tool")
+    tools_list_parser.set_defaults(func=_cmd_tools_list)
+
+    tools_inspect_parser = tools_subparsers.add_parser(
+        "inspect", help="show one tool's full definition, including its JSON schemas"
+    )
+    tools_inspect_parser.add_argument("name", help="tool name")
+    tools_inspect_parser.set_defaults(func=_cmd_tools_inspect)
+
+    tools_run_parser = tools_subparsers.add_parser("run", help="execute one registered tool")
+    tools_run_parser.add_argument("name", help="tool name")
+    tools_run_parser.add_argument("--args", default=None, help="JSON object of arguments")
+    tools_run_parser.add_argument("--idempotency-key", dest="idempotency_key", default=None)
+    tools_run_parser.add_argument(
+        "--approve", action="store_true", help="mark this invocation as pre-approved"
+    )
+    tools_run_parser.set_defaults(func=_cmd_tools_run)
 
     return parser
 

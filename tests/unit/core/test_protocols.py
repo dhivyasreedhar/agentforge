@@ -60,7 +60,13 @@ class _FakeTool:
     input_schema = _FakeToolInput
 
     async def execute(self, input: BaseModel) -> ToolResult:
-        return ToolResult(tool_name=self.name, ok=True, output={"echo": input.model_dump()})
+        return ToolResult(
+            invocation_id="fake-invocation-1",
+            tool_name=self.name,
+            ok=True,
+            output={"echo": input.model_dump()},
+            latency_seconds=0.001,
+        )
 
 
 class _FakeRetriever:
