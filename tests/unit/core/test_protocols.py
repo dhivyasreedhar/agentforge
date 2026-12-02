@@ -8,31 +8,40 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
 
 import pytest
 from pydantic import BaseModel
 
 from agentforge.core.models import (
+    AgentState,
+    AgentTask,
     Budget,
     CompletionChunk,
     CompletionRequest,
     CompletionResponse,
     CostEstimate,
+    EvidenceReference,
+    ExecutionEvent,
+    ExecutionPlan,
+    ExecutionResult,
     GoldenScenario,
-    InvestigationRun,
+    MemoryQuery,
+    MemoryRecord,
     MetricResult,
     ModelCapabilities,
-    Plan,
-    PlanNode,
+    PlanStep,
     RetrievalResult,
-    SemanticFact,
     StepBudget,
     TokenUsage,
+    ToolDefinition,
+    ToolInvocation,
+    ToolPermission,
     ToolResult,
+    ToolSourceKind,
 )
 from agentforge.core.protocols import (
     BudgetController,
+    CheckpointStore,
     EvaluationMetric,
     MemoryStore,
     ModelProvider,
@@ -40,6 +49,9 @@ from agentforge.core.protocols import (
     Reranker,
     Retriever,
     Tool,
+    ToolCatalog,
+    ToolExecutorProtocol,
+    Verifier,
 )
 
 
@@ -91,6 +103,44 @@ class _FakeTool:
         )
 
 
+def _fake_tool_definition() -> ToolDefinition:
+    return ToolDefinition(
+        name="fake_tool",
+        description="a tool that does nothing real",
+        source_kind="python_function",
+        input_schema={"type": "object", "properties": {}},
+        permission=ToolPermission(level="read_only"),
+    )
+
+
+class _FakeToolCatalog:
+    def list_definitions(self) -> list[ToolDefinition]:
+        return [_fake_tool_definition()]
+
+    def discover(
+        self,
+        *,
+        query: str | None = None,
+        tags: list[str] | None = None,
+        source_kind: ToolSourceKind | None = None,
+    ) -> list[ToolDefinition]:
+        return self.list_definitions()
+
+
+class _FakeToolExecutor:
+    async def execute(self, invocation: ToolInvocation) -> ToolResult:
+        return ToolResult(
+            invocation_id=invocation.invocation_id,
+            tool_name=invocation.tool_name,
+            ok=True,
+            output={},
+            latency_seconds=0.001,
+        )
+
+    async def invoke_many(self, invocations: list[ToolInvocation]) -> dict[str, ToolResult]:
+        return {inv.invocation_id: await self.execute(inv) for inv in invocations}
+
+
 class _FakeRetriever:
     async def retrieve(self, query: str, k: int) -> list[RetrievalResult]:
         return [
@@ -113,41 +163,81 @@ class _FakeReranker:
 
 class _FakeMemoryStore:
     def __init__(self) -> None:
-        self.episodic: list[dict[str, Any]] = []
-        self.semantic: list[SemanticFact] = []
+        self._records: dict[str, MemoryRecord] = {}
 
-    async def append_episodic(self, run_id: str, event: dict[str, Any]) -> None:
-        self.episodic.append({"run_id": run_id, **event})
+    async def write(self, record: MemoryRecord) -> None:
+        self._records[record.record_id] = record
 
-    async def write_semantic(self, fact: SemanticFact) -> None:
-        self.semantic.append(fact)
+    async def get(self, record_id: str, *, tenant_id: str | None = None) -> MemoryRecord | None:
+        record = self._records.get(record_id)
+        if record is None or record.tenant_id != tenant_id:
+            return None
+        return record
 
-    async def query_semantic(self, query: str, k: int) -> list[SemanticFact]:
-        return self.semantic[:k]
+    async def query(self, query: MemoryQuery) -> list[MemoryRecord]:
+        return [
+            r
+            for r in self._records.values()
+            if r.tenant_id == query.tenant_id and (query.kind is None or r.kind == query.kind)
+        ][: query.k]
+
+    async def delete(self, record_id: str, *, tenant_id: str | None = None) -> None:
+        record = self._records.get(record_id)
+        if record is not None and record.tenant_id == tenant_id:
+            del self._records[record_id]
+
+
+class _FakeCheckpointStore:
+    def __init__(self) -> None:
+        self._states: dict[str, AgentState] = {}
+        self._events: dict[str, list[ExecutionEvent]] = {}
+
+    async def save_state(self, state: AgentState) -> None:
+        self._states[state.task_id] = state
+
+    async def load_state(self, task_id: str) -> AgentState | None:
+        return self._states.get(task_id)
+
+    async def append_event(self, event: ExecutionEvent) -> None:
+        self._events.setdefault(event.task_id, []).append(event)
+
+    async def list_events(self, task_id: str) -> list[ExecutionEvent]:
+        return list(self._events.get(task_id, []))
 
 
 class _FakePlanner:
-    async def plan(self, goal: str, evidence: list[RetrievalResult]) -> Plan:
-        return Plan(nodes=[PlanNode(node_id="n1", goal=goal)])
+    async def plan(self, goal: str, evidence: list[EvidenceReference]) -> ExecutionPlan:
+        return ExecutionPlan(
+            plan_id="p1",
+            goal=goal,
+            steps=[PlanStep(step_id="s1", description=goal, kind="model_call")],
+        )
 
-    async def replan(self, plan: Plan, new_evidence: list[RetrievalResult]) -> Plan:
+    async def replan(
+        self, plan: ExecutionPlan, new_evidence: list[EvidenceReference]
+    ) -> ExecutionPlan:
         return plan
 
 
+class _FakeVerifier:
+    async def verify(self, goal: str, evidence: list[EvidenceReference]) -> tuple[bool, float, str]:
+        return bool(evidence), 1.0 if evidence else 0.0, "fake verification"
+
+
 class _FakeBudgetController:
-    async def allocate(self, run: InvestigationRun, node: PlanNode) -> StepBudget:
+    async def allocate(self, task: AgentTask, step: PlanStep) -> StepBudget:
         return StepBudget(
             model_tier="cheap", retrieval_k=3, use_rerank=False, use_multi_hop=False, max_tokens=512
         )
 
     async def record_spend(
-        self, run_id: str, node_id: str, usage: TokenUsage, cost_usd: float, seconds: float
+        self, task_id: str, step_id: str, usage: TokenUsage, cost_usd: float, seconds: float
     ) -> None:
         return None
 
 
 class _FakeEvaluationMetric:
-    def score(self, run: InvestigationRun, ground_truth: GoldenScenario) -> MetricResult:
+    def score(self, result: ExecutionResult, ground_truth: GoldenScenario) -> MetricResult:
         return MetricResult(metric_name="exact_match", value=1.0, passed=True)
 
 
@@ -176,6 +266,26 @@ async def test_tool_protocol_conformance() -> None:
     assert result.ok is True
 
 
+def test_tool_catalog_protocol_conformance() -> None:
+    catalog: ToolCatalog = _FakeToolCatalog()
+    assert isinstance(catalog, ToolCatalog)
+    assert catalog.list_definitions()[0].name == "fake_tool"
+    assert catalog.discover(query="fake")[0].name == "fake_tool"
+
+
+@pytest.mark.asyncio
+async def test_tool_executor_protocol_conformance() -> None:
+    executor: ToolExecutorProtocol = _FakeToolExecutor()
+    assert isinstance(executor, ToolExecutorProtocol)
+    invocation = ToolInvocation(
+        invocation_id="i1", tool_name="fake_tool", arguments={}, requested_at=datetime.now(UTC)
+    )
+    result = await executor.execute(invocation)
+    assert result.ok is True
+    results = await executor.invoke_many([invocation])
+    assert results["i1"].ok is True
+
+
 @pytest.mark.asyncio
 async def test_retriever_and_reranker_protocol_conformance() -> None:
     retriever: Retriever = _FakeRetriever()
@@ -191,16 +301,56 @@ async def test_retriever_and_reranker_protocol_conformance() -> None:
 async def test_memory_store_protocol_conformance() -> None:
     store: MemoryStore = _FakeMemoryStore()
     assert isinstance(store, MemoryStore)
-    await store.append_episodic("run-1", {"event": "started"})
-    fact = SemanticFact(
-        fact_id="f1",
-        text="cartservice is flaky",
-        source="run-1",
+    record = MemoryRecord(
+        record_id="f1",
+        kind="semantic",
+        content="cartservice is flaky",
+        source_refs=["tool:search"],
         created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
     )
-    await store.write_semantic(fact)
-    facts = await store.query_semantic("cartservice", k=5)
-    assert len(facts) == 1
+    await store.write(record)
+    loaded = await store.get("f1")
+    assert loaded is not None
+    assert loaded.content == "cartservice is flaky"
+    matches = await store.query(MemoryQuery(kind="semantic", k=5))
+    assert len(matches) == 1
+    await store.delete("f1")
+    assert await store.get("f1") is None
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_store_protocol_conformance() -> None:
+    store: CheckpointStore = _FakeCheckpointStore()
+    assert isinstance(store, CheckpointStore)
+    budget = Budget(total_tokens=100, total_usd=Decimal("1.00"), total_seconds=60.0, max_steps=5)
+    plan = ExecutionPlan(plan_id="p1", goal="test goal")
+    state = AgentState(
+        task_id="t1",
+        status="running",
+        plan=plan,
+        budget=budget,
+        strategy="react",
+        model_id="fake-model",
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    await store.save_state(state)
+    loaded = await store.load_state("t1")
+    assert loaded is not None
+    assert loaded.task_id == "t1"
+    assert await store.load_state("missing") is None
+
+    event = ExecutionEvent(
+        event_id="e1",
+        task_id="t1",
+        event_type="task_started",
+        occurred_at=datetime.now(UTC),
+        summary="started",
+    )
+    await store.append_event(event)
+    events = await store.list_events("t1")
+    assert len(events) == 1
 
 
 @pytest.mark.asyncio
@@ -209,21 +359,34 @@ async def test_planner_protocol_conformance() -> None:
     assert isinstance(planner, Planner)
     plan = await planner.plan("find root cause", [])
     revised = await planner.replan(plan, [])
-    assert revised.nodes[0].node_id == "n1"
+    assert revised.steps[0].step_id == "s1"
+
+
+@pytest.mark.asyncio
+async def test_verifier_protocol_conformance() -> None:
+    verifier: Verifier = _FakeVerifier()
+    assert isinstance(verifier, Verifier)
+    sufficient, confidence, summary = await verifier.verify("find root cause", [])
+    assert sufficient is False
+    assert confidence == 0.0
+    assert summary == "fake verification"
 
 
 @pytest.mark.asyncio
 async def test_budget_controller_protocol_conformance() -> None:
     controller: BudgetController = _FakeBudgetController()
     assert isinstance(controller, BudgetController)
-    run = InvestigationRun(
-        run_id="run-1",
-        plan=Plan(nodes=[]),
-        budget=Budget(total_tokens=1000, total_usd=Decimal("1.00"), total_seconds=60.0),
+    budget = Budget(total_tokens=1000, total_usd=Decimal("1.00"), total_seconds=60.0, max_steps=10)
+    task = AgentTask(
+        task_id="t1",
+        goal="check traces",
+        strategy="react",
+        budget=budget,
+        model_id="fake-model",
         created_at=datetime.now(UTC),
     )
-    node = PlanNode(node_id="n1", goal="check traces")
-    step_budget = await controller.allocate(run, node)
+    step = PlanStep(step_id="s1", description="check traces", kind="tool_call")
+    step_budget = await controller.allocate(task, step)
     assert step_budget.model_tier == "cheap"
 
 
@@ -236,11 +399,9 @@ def test_evaluation_metric_protocol_conformance() -> None:
         expected_service="cartservice",
         expected_root_cause="downstream timeout",
     )
-    run = InvestigationRun(
-        run_id="run-1",
-        plan=Plan(nodes=[]),
-        budget=Budget(total_tokens=1000, total_usd=Decimal("1.00"), total_seconds=60.0),
-        created_at=datetime.now(UTC),
+    budget = Budget(total_tokens=1000, total_usd=Decimal("1.00"), total_seconds=60.0, max_steps=10)
+    result = ExecutionResult(
+        task_id="t1", status="done", summary="root cause found", budget_spent=budget
     )
-    result = metric.score(run, scenario)
-    assert result.passed is True
+    scored = metric.score(result, scenario)
+    assert scored.passed is True

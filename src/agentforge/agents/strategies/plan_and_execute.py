@@ -1,0 +1,358 @@
+"""Plan-and-Execute strategy: produce one `ExecutionPlan` up front, execute its whole
+DAG — independent steps within a topological level run concurrently via
+`asyncio.gather` — and allow exactly one bounded replan pass if any step fails.
+`AgentTask.max_replan_rounds` still caps this at zero if a caller wants no recovery
+at all; otherwise `plan_and_execute` never uses more than one round (that bound is
+what distinguishes it from `planner_executor_verifier`, which may use all of them).
+
+A level's steps are read against one snapshot of `state` (safe: a DAG level's steps
+never depend on each other) and run truly concurrently; their individual outcomes are
+folded back into `state` sequentially, after the whole level finishes, so the
+checkpointed snapshot is never written from two coroutines at once, and so budget
+spend (one step + whatever tokens/cost/seconds it used) is recorded exactly once per
+attempted step.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
+from uuid import uuid4
+
+from agentforge.agents.budget import exhausted_dimension, record_step_spend
+from agentforge.agents.events import build_event, emit
+from agentforge.agents.grounding import resolve_arguments
+from agentforge.agents.planner import StructuredPlanner
+from agentforge.agents.runtime import AgentDependencies
+from agentforge.agents.scheduler import topological_levels
+from agentforge.core.models import (
+    AgentState,
+    AgentTask,
+    CompletionMessage,
+    CompletionRequest,
+    EvidenceReference,
+    ExecutionEvent,
+    ExecutionEventType,
+    PlanStep,
+    TokenUsage,
+    ToolInvocation,
+)
+
+
+@dataclass
+class _StepOutcome:
+    step_id: str
+    status: str
+    output: dict[str, object]
+    evidence: EvidenceReference | None
+    requires_approval: bool
+    event: ExecutionEvent
+    usage: TokenUsage | None = None
+    cost_usd: Decimal = field(default_factory=lambda: Decimal(0))
+    seconds: float = 0.0
+
+
+def _step_by_id(plan_steps: list[PlanStep], step_id: str) -> PlanStep:
+    for step in plan_steps:
+        if step.step_id == step_id:
+            return step
+    raise KeyError(step_id)
+
+
+class PlanAndExecuteStrategy:
+    strategy_name = "plan_and_execute"
+
+    async def run(self, task: AgentTask, state: AgentState, deps: AgentDependencies) -> AgentState:
+        planner = StructuredPlanner(
+            model=deps.model, model_id=task.model_id, tool_catalog=deps.tool_catalog
+        )
+
+        pending = _pending_approval_step(state)
+        if pending is not None:
+            state = await self._resume_approval(task, state, deps, pending)
+            if state.status != "running":
+                return state
+
+        if not state.plan.steps:
+            plan = await planner.plan(task.goal, state.evidence)
+            state = state.model_copy(update={"plan": plan, "updated_at": datetime.now(UTC)})
+            await deps.checkpoint_store.save_state(state)
+            summary = f"created a plan with {len(plan.steps)} steps"
+            await emit(deps, build_event(task.task_id, "plan_created", summary))
+
+        state = await self._execute_dag(task, state, deps)
+        if state.status != "failed":
+            return state
+
+        if state.replan_rounds_used >= min(1, task.max_replan_rounds):
+            await emit(
+                deps,
+                build_event(
+                    task.task_id, "task_failed", "a step failed and no replan round remains"
+                ),
+            )
+            return state
+
+        revised = await planner.replan(state.plan, state.evidence)
+        state = state.model_copy(
+            update={
+                "plan": revised,
+                "replan_rounds_used": state.replan_rounds_used + 1,
+                "status": "running",
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        await deps.checkpoint_store.save_state(state)
+        replan_summary = f"replanned after failure: {len(revised.steps)} steps"
+        await emit(deps, build_event(task.task_id, "plan_revised", replan_summary))
+        state = await self._execute_dag(task, state, deps)
+        if state.status == "failed":
+            await emit(
+                deps, build_event(task.task_id, "task_failed", "the replanned run also failed")
+            )
+        return state
+
+    async def _execute_dag(
+        self, task: AgentTask, state: AgentState, deps: AgentDependencies
+    ) -> AgentState:
+        levels = topological_levels(state.plan)
+        for level in levels:
+            cancelled = await self._check_cancelled(task, deps)
+            if cancelled is not None:
+                return cancelled
+
+            dimension = exhausted_dimension(state.budget)
+            if dimension is not None:
+                return await self._exhausted(task, state, deps, dimension)
+
+            runnable = [
+                step_id
+                for step_id in level
+                if _step_by_id(state.plan.steps, step_id).status in ("pending", "ready")
+            ]
+            if not runnable:
+                continue
+
+            outcomes = await asyncio.gather(
+                *(self._run_step(task, state, deps, step_id) for step_id in runnable)
+            )
+            state = self._merge_level(state, outcomes)
+            await deps.checkpoint_store.save_state(state)
+
+            approval_needed = next((o for o in outcomes if o.requires_approval), None)
+            if approval_needed is not None:
+                state = state.model_copy(
+                    update={"status": "awaiting_approval", "updated_at": datetime.now(UTC)}
+                )
+                await deps.checkpoint_store.save_state(state)
+                return state
+
+            if any(o.status == "failed" for o in outcomes):
+                failed_state = state.model_copy(
+                    update={"status": "failed", "updated_at": datetime.now(UTC)}
+                )
+                await deps.checkpoint_store.save_state(failed_state)
+                return failed_state
+
+        state = state.model_copy(update={"status": "done", "updated_at": datetime.now(UTC)})
+        await deps.checkpoint_store.save_state(state)
+        await emit(deps, build_event(task.task_id, "task_completed", "plan executed to completion"))
+        return state
+
+    def _merge_level(self, state: AgentState, outcomes: list[_StepOutcome]) -> AgentState:
+        steps = list(state.plan.steps)
+        step_results = dict(state.step_results)
+        evidence = list(state.evidence)
+        budget = state.budget
+        for outcome in outcomes:
+            index = next(i for i, s in enumerate(steps) if s.step_id == outcome.step_id)
+            new_status = "awaiting_approval" if outcome.requires_approval else outcome.status
+            steps[index] = steps[index].model_copy(update={"status": new_status})
+            step_results[outcome.step_id] = outcome.output
+            if outcome.evidence is not None:
+                evidence.append(outcome.evidence)
+            if not outcome.requires_approval:
+                budget = record_step_spend(
+                    budget, usage=outcome.usage, cost_usd=outcome.cost_usd, seconds=outcome.seconds
+                )
+        plan = state.plan.model_copy(update={"steps": steps})
+        return state.model_copy(
+            update={
+                "plan": plan,
+                "step_results": step_results,
+                "evidence": evidence,
+                "budget": budget,
+                "updated_at": datetime.now(UTC),
+            }
+        )
+
+    async def _run_step(
+        self, task: AgentTask, state: AgentState, deps: AgentDependencies, step_id: str
+    ) -> _StepOutcome:
+        step = _step_by_id(state.plan.steps, step_id)
+        await emit(
+            deps, build_event(task.task_id, "step_started", step.description, step_id=step_id)
+        )
+
+        resolved_args = resolve_arguments(step.tool_arguments or {}, state.step_results)
+
+        if step.kind == "model_call":
+            response = await deps.model.complete(
+                CompletionRequest(
+                    messages=[
+                        CompletionMessage(
+                            role="user",
+                            content=f"{step.description}\n\nContext:\n{json.dumps(resolved_args)}",
+                        )
+                    ],
+                    model_id=task.model_id,
+                )
+            )
+            output: dict[str, object] = {"answer": response.text}
+            event = build_event(
+                task.task_id, "step_succeeded", f"reasoned: {step.description}", step_id=step_id
+            )
+            return _StepOutcome(
+                step_id,
+                "done",
+                output,
+                None,
+                False,
+                event,
+                usage=response.usage,
+                cost_usd=response.cost.amount_usd,
+                seconds=response.latency_seconds,
+            )
+
+        invocation = ToolInvocation(
+            invocation_id=step_id,
+            tool_name=step.tool_name or "",
+            arguments=resolved_args,
+            requested_at=datetime.now(UTC),
+        )
+        result = await deps.tool_executor.execute(invocation)
+
+        if not result.ok and result.error is not None and result.error.code == "approval_required":
+            event = build_event(
+                task.task_id,
+                "step_awaiting_approval",
+                f"{step.tool_name} requires human approval",
+                step_id=step_id,
+            )
+            return _StepOutcome(step_id, "awaiting_approval", {}, None, True, event)
+
+        if not result.ok:
+            message = result.error.message if result.error else "unknown error"
+            event = build_event(
+                task.task_id, "step_failed", f"{step.tool_name} failed: {message}", step_id=step_id
+            )
+            return _StepOutcome(
+                step_id, "failed", result.output, None, False, event, seconds=result.latency_seconds
+            )
+
+        evidence = EvidenceReference(
+            evidence_id=str(uuid4()),
+            source_step_id=step_id,
+            source_kind="tool_result",
+            content=json.dumps(result.output)[:2000],
+            citation=f"tool:{step.tool_name}",
+        )
+        event = build_event(
+            task.task_id, "step_succeeded", f"{step.tool_name} succeeded", step_id=step_id
+        )
+        return _StepOutcome(
+            step_id, "done", result.output, evidence, False, event, seconds=result.latency_seconds
+        )
+
+    async def _resume_approval(
+        self, task: AgentTask, state: AgentState, deps: AgentDependencies, step: PlanStep
+    ) -> AgentState:
+        invocation = ToolInvocation(
+            invocation_id=step.step_id,
+            tool_name=step.tool_name or "",
+            arguments=resolve_arguments(step.tool_arguments or {}, state.step_results),
+            pre_approved=True,
+            requested_at=datetime.now(UTC),
+        )
+        result = await deps.tool_executor.execute(invocation)
+
+        if not result.ok and result.error is not None and result.error.code == "approval_required":
+            still_waiting_event = build_event(
+                task.task_id,
+                "step_awaiting_approval",
+                "still awaiting approval",
+                step_id=step.step_id,
+            )
+            outcome = _StepOutcome(
+                step.step_id, "awaiting_approval", {}, None, True, still_waiting_event
+            )
+        else:
+            evidence = (
+                EvidenceReference(
+                    evidence_id=str(uuid4()),
+                    source_step_id=step.step_id,
+                    source_kind="tool_result",
+                    content=json.dumps(result.output)[:2000],
+                    citation=f"tool:{step.tool_name}",
+                )
+                if result.ok
+                else None
+            )
+            event_type: ExecutionEventType = "approval_granted" if result.ok else "step_failed"
+            ran_event = build_event(
+                task.task_id,
+                event_type,
+                f"{step.tool_name} ran after approval",
+                step_id=step.step_id,
+            )
+            outcome = _StepOutcome(
+                step.step_id,
+                "done" if result.ok else "failed",
+                result.output,
+                evidence,
+                False,
+                ran_event,
+                seconds=result.latency_seconds,
+            )
+
+        state = self._merge_level(state, [outcome])
+        new_status = "awaiting_approval" if outcome.requires_approval else "running"
+        state = state.model_copy(update={"status": new_status})
+        await deps.checkpoint_store.save_state(state)
+        await emit(deps, outcome.event)
+        return state
+
+    async def _check_cancelled(self, task: AgentTask, deps: AgentDependencies) -> AgentState | None:
+        persisted = await deps.checkpoint_store.load_state(task.task_id)
+        if persisted is not None and persisted.status == "cancelled":
+            await emit(deps, build_event(task.task_id, "task_cancelled", "run was cancelled"))
+            return persisted
+        return None
+
+    async def _exhausted(
+        self, task: AgentTask, state: AgentState, deps: AgentDependencies, dimension: str
+    ) -> AgentState:
+        state = state.model_copy(
+            update={"status": "budget_exhausted", "updated_at": datetime.now(UTC)}
+        )
+        await deps.checkpoint_store.save_state(state)
+        await emit(
+            deps,
+            build_event(
+                task.task_id,
+                "budget_exhausted",
+                f"budget exhausted: {dimension}",
+                data={"dimension": dimension},
+            ),
+        )
+        return state
+
+
+def _pending_approval_step(state: AgentState) -> PlanStep | None:
+    for step in state.plan.steps:
+        if step.status == "awaiting_approval":
+            return step
+    return None

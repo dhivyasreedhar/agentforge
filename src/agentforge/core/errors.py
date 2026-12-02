@@ -120,6 +120,15 @@ class PersistenceError(AgentForgeError):
     """A read or write to the system of record failed. Never silently swallowed."""
 
 
+class MemoryWriteRejectedError(AgentForgeError):
+    """A semantic/procedural memory write was rejected by `MemoryWritePolicy` — the
+    candidate record's `confidence` was below threshold, or it carried no
+    `source_refs`. This is the anti-fabrication boundary for persistent memory: a
+    model's bare, ungrounded assertion is never silently promoted to a long-lived
+    fact (see `agentforge.memory.write_policy`).
+    """
+
+
 class ConfigurationError(AgentForgeError):
     """Application configuration is missing or invalid."""
 

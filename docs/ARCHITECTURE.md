@@ -182,7 +182,7 @@ class ModelProvider(Protocol):
     async def complete(self, request: CompletionRequest) -> CompletionResponse: ...
 
     # CompletionResponse carries TokenUsage + CostEstimate + latency on every call —
-    # non-negotiable from day one, because the Budget Controller and the Phase 12
+    # non-negotiable from day one, because the Budget Controller and the Phase 11
     # research contribution both depend on this data existing for *every* call,
     # not bolted on retroactively.
 
@@ -225,6 +225,20 @@ class EvaluationMetric(Protocol):
     def score(self, run: InvestigationRun, ground_truth: GoldenScenario) -> MetricResult: ...
 ```
 
+**Superseded by the real implementation, as of Phase 4 and Phase 8**: this section is
+the original Phase 0 design sketch, kept here as historical illustration rather than
+rewritten to track every later model exactly (it was already explicitly "illustrative,
+not final" before any of this existed). `Plan`/`PlanNode`/`InvestigationRun` were
+replaced outright by `ExecutionPlan`/`PlanStep`/`StepDependency`/`AgentTask`/
+`AgentState` in Phase 4 (DAG dependencies are now a first-class, separately-validatable
+edge list, not a per-node `depends_on` field); `SemanticFact` and the sketch
+`MemoryStore` above were replaced by one uniform `MemoryRecord`/`MemoryQuery` shape and
+a generic CRUD+query `MemoryStore` in Phase 8, covering all five memory kinds
+(working/session/episodic/semantic/procedural), not just episodic+semantic. The real,
+current shape of every model and protocol lives in `src/agentforge/core/{models,
+protocols}.py` — read those directly rather than this sketch for anything that must be
+accurate today.
+
 **Exception hierarchy** (see also Section 7):
 
 ```
@@ -251,11 +265,13 @@ agentforge/
 ├── src/agentforge/
 │   ├── core/              # value objects, protocols, exceptions, config, logging, health — implemented
 │   ├── agents/            # planning (DAG build/replan), orchestration (DAG execution,
-│   │                      #   checkpointing), budget control — the Planner/Orchestrator/
-│   │                      #   BudgetController concepts from Sections 1-2 all live here
+│   │                      #   checkpointing), budget control, three execution
+│   │                      #   strategies — real as of Phase 4
 │   ├── ingestion/         # loaders, chunkers, embedders
 │   ├── retrieval/         # dense + lexical search, reranker, multi-hop orchestration
-│   ├── memory/            # episodic, semantic, session stores
+│   ├── memory/            # working/session/episodic/semantic/procedural memory,
+│   │                      #   write-policy gating, scoring/dedup/expiration, the
+│   │                      #   multi-source context assembler — real as of Phase 8
 │   ├── tools/             # typed tool registration/discovery (the Tool protocol's home)
 │   ├── integrations/      # concrete tool adapters: OTel Demo trace/metric/log query,
 │   │                      #   source reader, eval-only feature-flag control
@@ -267,7 +283,7 @@ agentforge/
 ├── docs/
 ├── configs/                # non-Python config data (prompt templates, eval scenarios) — empty until needed
 ├── data/                   # local data (ingestion fixtures, golden scenarios) — gitignored contents
-├── experiments/            # Phase 12 research experiment scripts/outputs — gitignored contents
+├── experiments/            # Phase 11 research experiment scripts/outputs — gitignored contents
 └── scripts/                # one-off developer utility scripts
 ```
 
@@ -278,12 +294,41 @@ other directly except through the interfaces `core` defines (e.g. `agents` depen
 framework lock-in" means structurally: swapping a concrete planner or model provider never
 requires touching the orchestration logic in `agents`.
 
+This rule has two named categories of exception, both narrow and deliberate, never
+silent:
+
+1. **Structural-shape protocols copying a real class exactly**: `core.protocols.
+   ToolCatalog`/`ToolExecutorProtocol` (Phase 4) are shaped to match `agentforge.tools.
+   registry.ToolRegistry`/`tools.executor.ToolExecutor` exactly, and `MemoryWriter`
+   (Phase 8) matches `agentforge.memory.manager.MemoryManager.write_episodic_summary`
+   exactly — in each case the real class satisfies the protocol structurally with zero
+   adapter code and zero import from `agents` back into `tools`/`memory`.
+2. **Generic, non-identity-bearing utility reuse**: a handful of plain, swappable-in-
+   principle utilities are imported directly across packages rather than reimplemented,
+   because reimplementing them would be pure duplication with no abstraction benefit —
+   `retrieval.context_assembler` imports `ingestion.chunking.tokenizer.count_tokens` and
+   `ingestion.embedding.cache.EmbeddingCache`; `memory` imports that same `count_tokens`
+   (for its own, more general multi-source context assembler) and `ingestion.embedding.
+   providers.LocalDenseEmbeddingProvider`/`get_qdrant_client`/`get_async_qdrant_client`
+   (the plain client-builder functions, not any chunk-collection-specific schema). What
+   is **not** in this category: `memory` defines its own Qdrant collection schema
+   (`memory/qdrant_schema.py`, collection `agentforge_memory`) independently rather than
+   importing `ingestion.embedding.qdrant_schema`'s `agentforge_chunks` identity — a
+   different collection is a different identity, not a shared one, the same reasoning
+   that already kept those two collections separate before this phase.
+
+The composition-root exception is a third, different kind: `agents/sdk.py` and
+`memory/factory.py` are each the one place in their package allowed to import concrete
+classes across every subpackage, to wire a real end-to-end caller (mirroring `cli.py`'s
+existing role at the top level) — documented as the deliberate exception it is, not a
+silent breach of the no-cross-import rule.
+
 ## 4. Storage responsibilities and database choices
 
 | Store | Responsibility | Why this store, not an alternative |
 |---|---|---|
-| **PostgreSQL** | System of record: `InvestigationRun`/DAG state, append-only `run_events` + `run_state` snapshot (Section 6), episodic memory transcript, model/tool call ledger (cost+latency+tokens — the data the research contribution measures against), evaluation results, ingestion lineage, lexical half of hybrid search via `tsvector` | Transactional integrity for run state is non-negotiable (a crashed run must resume consistently); a mature async driver (`asyncpg`) exists; `tsvector` gives "good enough" lexical search without adding Elasticsearch/OpenSearch as a second search system to operate |
-| **Qdrant** | Dense vector store: ingested chunk embeddings (source/docs/logs/traces) + semantic-memory facts | Needs payload-based filtering (e.g. "only chunks from cartservice") and hybrid dense+filter search at once; `pgvector` could do this at small scale, but the user specified Qdrant and it buys native support for this without Postgres extension management — revisit only if operational cost of running a second DB outweighs that benefit |
+| **PostgreSQL** | System of record: `AgentState`/DAG state, append-only `agent_execution_events` + state snapshot (Section 6, real as of Phase 4), `memory_records` — one wide table for all five memory kinds, JSONB `metadata`/`source_refs` (real as of Phase 8), model/tool call ledger (cost+latency+tokens — the data the research contribution measures against), evaluation results, ingestion lineage, lexical half of hybrid search via `tsvector` | Transactional integrity for run state is non-negotiable (a crashed run must resume consistently); a mature async driver (`asyncpg`) exists; `tsvector` gives "good enough" lexical search without adding Elasticsearch/OpenSearch as a second search system to operate |
+| **Qdrant** | Dense vector store: `agentforge_chunks` (ingested chunk embeddings — source/docs/logs/traces) and `agentforge_memory` (embeddable memory records — semantic/episodic/procedural kinds only; working/session are never embedded) as two separate, independently-schemaed collections, real as of Phase 7 and Phase 8 respectively | Needs payload-based filtering (e.g. "only chunks from cartservice", "only this tenant's facts") and hybrid dense+filter search at once; `pgvector` could do this at small scale, but the user specified Qdrant and it buys native support for this without Postgres extension management — revisit only if operational cost of running a second DB outweighs that benefit |
 | **Redis** | Ephemeral only: in-flight run scratchpad, per-resource (model/tool) concurrency and rate limiting via semaphores backed by Redis counters, pub/sub fan-out for live observability streaming to connected clients, short-TTL retrieval-query cache | Sub-millisecond access for hot ephemeral state; natural pub/sub primitive for SSE/WebSocket fan-out; keeping this data out of Postgres avoids write amplification on the system of record for data nobody needs after the run ends |
 | **Object storage (deferred)** | Raw ingested document/log blobs too large to duplicate into Postgres/Qdrant payloads | Not built in early phases — flagging it now so "we'll just put it in Postgres" doesn't become an unexamined default once ingestion volume grows; revisit in or after Phase 7 |
 
@@ -345,7 +390,7 @@ listed because "have an exception hierarchy" is not the same as "have a recovery
 | Error | Recovery |
 |---|---|
 | `ModelProviderError` (transient: rate limit) | Retry with bounded exponential backoff + jitter, then mark node `failed` |
-| `ModelProviderError.ContextLengthExceededError` | Not retried as-is — surfaced to context-management logic (Phase 9) to trim/summarize and retry once; if still too long, node fails |
+| `ModelProviderError.ContextLengthExceededError` | Not retried as-is — surfaced to context-management logic (Phase 8) to trim/summarize and retry once; if still too long, node fails |
 | `ToolExecutionError` (incl. timeout) | Retry with bounded backoff; after exhausting attempts, mark node `failed` and let the Planner decide whether to replan around the missing evidence |
 | `RetrievalError` | Retry once; on repeated failure, proceed with whatever evidence is already available rather than blocking the whole run, and flag the gap in the final report |
 | `PlanningError` | Not retried blindly — surfaced to the Orchestrator, which halts the run rather than guessing what to do next |
@@ -386,7 +431,7 @@ never papered over.
 | Test level | Target | Approach |
 |---|---|---|
 | Unit | Each subsystem in isolation | Tested against its `Protocol` using test-only fakes defined in the test module — never shipped as "real" implementations |
-| Integration | Ingestion, Retrieval, Memory, Orchestration against real infra | Run against **real** Postgres/Qdrant (and, from Phase 4, a real OTel Demo instance) via docker-compose, not mocks. **Tradeoff, stated explicitly**: mocking the database is exactly the kind of mock/real divergence that causes production-shaped bugs to hide; integration tests pay the cost of real infra to avoid that, and fakes stay confined to the unit level |
+| Integration | Ingestion, Retrieval, Memory, Orchestration against real infra | Run against **real** Postgres/Qdrant (and, from Phase 5, a real OTel Demo instance) via docker-compose, not mocks. **Tradeoff, stated explicitly**: mocking the database is exactly the kind of mock/real divergence that causes production-shaped bugs to hide; integration tests pay the cost of real infra to avoid that, and fakes stay confined to the unit level |
 | Contract | OTel Demo tool adapters | Tests against a running OTel Demo instance, marked `@pytest.mark.integration`, skipped by default, run explicitly — because they require the demo stack to be up |
 | Evaluation (golden scenario) | End-to-end investigation accuracy/cost/latency | Run on demand only, never on every commit — these call real models and cost real money; results feed `evaluation/` regression tracking, not CI gating |
 | Property-based | Budget Controller invariants | `spent_* ≤ total_*` always holds; allocations across concurrent nodes never sum above the remaining budget |

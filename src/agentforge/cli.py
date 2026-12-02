@@ -1,10 +1,13 @@
 """Minimal CLI entry point: `agentforge version`, `agentforge healthcheck`,
 `agentforge ingest {list-sources,run,stats}` for the Phase 1 ingestion pipeline,
-`agentforge chunks {list-strategies,run,analyze}` for the Phase 5 chunking
-subsystem, `agentforge kb {index,query,benchmark}` for the Phase 6 retrieval
+`agentforge chunks {list-strategies,run,analyze}` for the Phase 6 chunking
+subsystem, `agentforge kb {index,query,benchmark}` for the Phase 7 retrieval
 infrastructure, `agentforge tools {list,inspect,run}` for the Phase 2 universal
-tool execution framework, and `agentforge models {list,inspect,run,compare}` for the
-Phase 3 model inference gateway.
+tool execution framework, `agentforge models {list,inspect,run,compare}` for the
+Phase 3 model inference gateway, `agentforge agent {run,run-workflow,status,
+events,resume,cancel,approve}` for the Phase 4 stateful multi-step agent
+reasoning and execution engine, and `agentforge memory {write,query,list,inspect,
+delete,stats}` for the Phase 8 memory & context management subsystem.
 """
 
 from __future__ import annotations
@@ -16,19 +19,36 @@ import resource
 import sys
 import time
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 
 from agentforge import __version__
+from agentforge.agents import sdk as agent_sdk
+from agentforge.agents.workflows import (
+    build_docs_investigation_task,
+    build_github_issue_investigation_task,
+    build_multi_source_qa_task,
+)
 from agentforge.core.config import Settings, get_settings
-from agentforge.core.errors import ModelNotFoundError, ModelProviderError, ToolNotFoundError
+from agentforge.core.errors import (
+    MemoryWriteRejectedError,
+    ModelNotFoundError,
+    ModelProviderError,
+    PersistenceError,
+    ToolNotFoundError,
+)
 from agentforge.core.health import timed_check_health
 from agentforge.core.logging import configure_logging
 from agentforge.core.models import (
+    AgentTask,
+    Budget,
     CompletionMessage,
     CompletionRequest,
+    MemoryKind,
+    MemoryQuery,
     ModelToolSpec,
     RetrievalResult,
     StructuredOutputSpec,
@@ -54,6 +74,7 @@ from agentforge.ingestion.pipeline import IngestionPipeline
 from agentforge.ingestion.report import IngestionReport
 from agentforge.integrations.github_common import build_github_client
 from agentforge.integrations.registry_setup import build_default_registry
+from agentforge.memory.factory import build_memory_manager
 from agentforge.models.capability_registry import ModelCapabilityRegistry
 from agentforge.models.comparison import (
     ComparisonResult,
@@ -484,6 +505,292 @@ def _cmd_models_compare(args: argparse.Namespace) -> int:
     return 1 if any_errors else 0
 
 
+def _agent_budget_from_args(args: argparse.Namespace) -> Budget:
+    return Budget(
+        total_tokens=args.max_tokens_budget,
+        total_usd=Decimal(str(args.max_usd_budget)),
+        total_seconds=args.max_seconds_budget,
+        max_steps=args.max_steps,
+    )
+
+
+def _cmd_agent_run(args: argparse.Namespace) -> int:
+    configure_logging(get_settings())
+    task = AgentTask(
+        task_id=str(uuid4()),
+        goal=args.goal,
+        strategy=args.strategy,
+        budget=_agent_budget_from_args(args),
+        model_id=args.model_id,
+        max_replan_rounds=args.max_replan_rounds,
+        created_at=datetime.now(UTC),
+    )
+    result = asyncio.run(agent_sdk.run_agent_task(task))
+    print(json.dumps(result.model_dump(mode="json"), indent=2))
+    return 0 if result.status == "done" else 1
+
+
+def _cmd_agent_run_workflow(args: argparse.Namespace) -> int:
+    configure_logging(get_settings())
+    budget = _agent_budget_from_args(args)
+    if args.workflow == "docs-investigation":
+        task = build_docs_investigation_task(
+            args.question,
+            model_id=args.model_id,
+            strategy=args.strategy,
+            budget=budget,
+            max_replan_rounds=args.max_replan_rounds,
+        )
+    elif args.workflow == "github-issue":
+        task = build_github_issue_investigation_task(
+            args.owner,
+            args.repo,
+            args.issue_number,
+            model_id=args.model_id,
+            strategy=args.strategy,
+            budget=budget,
+            max_replan_rounds=args.max_replan_rounds,
+        )
+    else:
+        task = build_multi_source_qa_task(
+            args.question,
+            model_id=args.model_id,
+            strategy=args.strategy,
+            budget=budget,
+            max_replan_rounds=args.max_replan_rounds,
+        )
+    result = asyncio.run(agent_sdk.run_agent_task(task))
+    print(json.dumps(result.model_dump(mode="json"), indent=2))
+    return 0 if result.status == "done" else 1
+
+
+def _cmd_agent_status(args: argparse.Namespace) -> int:
+    state = asyncio.run(agent_sdk.get_task_status(args.task_id))
+    if state is None:
+        print(json.dumps({"error": f"no checkpointed state for task {args.task_id!r}"}, indent=2))
+        return 1
+    print(json.dumps(state.model_dump(mode="json"), indent=2))
+    return 0
+
+
+def _cmd_agent_events(args: argparse.Namespace) -> int:
+    events = asyncio.run(agent_sdk.get_task_events(args.task_id))
+    print(json.dumps([e.model_dump(mode="json") for e in events], indent=2))
+    return 0
+
+
+def _cmd_agent_resume(args: argparse.Namespace) -> int:
+    try:
+        result = asyncio.run(agent_sdk.resume_agent_task(args.task_id))
+    except PersistenceError as exc:
+        print(json.dumps({"error": str(exc)}, indent=2))
+        return 1
+    print(json.dumps(result.model_dump(mode="json"), indent=2))
+    return 0 if result.status == "done" else 1
+
+
+def _cmd_agent_cancel(args: argparse.Namespace) -> int:
+    try:
+        state = asyncio.run(agent_sdk.cancel_agent_task(args.task_id))
+    except PersistenceError as exc:
+        print(json.dumps({"error": str(exc)}, indent=2))
+        return 1
+    print(json.dumps(state.model_dump(mode="json"), indent=2))
+    return 0
+
+
+def _cmd_agent_approve(args: argparse.Namespace) -> int:
+    try:
+        result = asyncio.run(agent_sdk.approve_step(args.task_id))
+    except PersistenceError as exc:
+        print(json.dumps({"error": str(exc)}, indent=2))
+        return 1
+    print(json.dumps(result.model_dump(mode="json"), indent=2))
+    return 0 if result.status == "done" else 1
+
+
+def _add_agent_task_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--strategy",
+        choices=("react", "plan_and_execute", "planner_executor_verifier"),
+        default="planner_executor_verifier",
+    )
+    parser.add_argument("--max-tokens-budget", dest="max_tokens_budget", type=int, default=200_000)
+    parser.add_argument("--max-usd-budget", dest="max_usd_budget", type=float, default=2.0)
+    parser.add_argument(
+        "--max-seconds-budget", dest="max_seconds_budget", type=float, default=600.0
+    )
+    parser.add_argument("--max-steps", dest="max_steps", type=int, default=20)
+    parser.add_argument("--max-replan-rounds", dest="max_replan_rounds", type=int, default=3)
+
+
+async def _run_memory_write(args: argparse.Namespace) -> dict[str, object]:
+    source_refs = args.source_refs.split(",") if args.source_refs else []
+    async with build_memory_manager(get_settings()) as manager:
+        if args.kind == "semantic":
+            record = await manager.semantic.write_fact(
+                content=args.content,
+                confidence=args.confidence,
+                source_refs=source_refs,
+                task_id=args.task_id,
+                tenant_id=args.tenant_id,
+            )
+        elif args.kind == "procedural":
+            steps = args.steps.split(",") if args.steps else []
+            record = await manager.procedural.write_workflow(
+                task_status="done",
+                goal=args.goal or "",
+                description=args.content,
+                steps=steps,
+                confidence=args.confidence,
+                source_refs=source_refs,
+                tenant_id=args.tenant_id,
+            )
+        elif args.kind == "working":
+            record = await manager.working.put(
+                task_id=args.task_id or "",
+                key=args.key or "value",
+                value=args.content,
+                source_refs=source_refs,
+                tenant_id=args.tenant_id,
+            )
+        elif args.kind == "session":
+            record = await manager.session.append_turn(
+                session_id=args.session_id or "",
+                role=args.role or "user",
+                content=args.content,
+                task_id=args.task_id,
+                tenant_id=args.tenant_id,
+            )
+        else:
+            record = await manager.episodic.write_summary(
+                task_id=args.task_id or "",
+                goal=args.goal or "",
+                summary=args.content,
+                status=args.status or "done",
+                source_refs=source_refs,
+                tenant_id=args.tenant_id,
+            )
+        return record.model_dump(mode="json")
+
+
+def _cmd_memory_write(args: argparse.Namespace) -> int:
+    configure_logging(get_settings())
+    try:
+        result = asyncio.run(_run_memory_write(args))
+    except MemoryWriteRejectedError as exc:
+        print(json.dumps({"error": str(exc)}, indent=2))
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+async def _run_memory_query(args: argparse.Namespace) -> list[dict[str, object]]:
+    async with build_memory_manager(get_settings()) as manager:
+        if args.kind == "semantic":
+            records = await manager.semantic.query(args.text, tenant_id=args.tenant_id, k=args.k)
+        elif args.kind == "procedural":
+            records = await manager.procedural.query(args.text, tenant_id=args.tenant_id, k=args.k)
+        else:
+            records = await manager.episodic.query_similar(
+                args.text, tenant_id=args.tenant_id, k=args.k
+            )
+        return [r.model_dump(mode="json") for r in records]
+
+
+def _cmd_memory_query(args: argparse.Namespace) -> int:
+    configure_logging(get_settings())
+    results = asyncio.run(_run_memory_query(args))
+    print(json.dumps(results, indent=2))
+    return 0
+
+
+async def _run_memory_list(args: argparse.Namespace) -> list[dict[str, object]]:
+    query = MemoryQuery(
+        kind=args.kind,
+        task_id=args.task_id,
+        session_id=args.session_id,
+        tenant_id=args.tenant_id,
+        k=args.k,
+        include_expired=args.include_expired,
+    )
+    async with build_memory_manager(get_settings()) as manager:
+        records = await manager.store.query(query)
+        return [r.model_dump(mode="json") for r in records]
+
+
+def _cmd_memory_list(args: argparse.Namespace) -> int:
+    configure_logging(get_settings())
+    results = asyncio.run(_run_memory_list(args))
+    print(json.dumps(results, indent=2))
+    return 0
+
+
+async def _run_memory_inspect(args: argparse.Namespace) -> dict[str, object] | None:
+    async with build_memory_manager(get_settings()) as manager:
+        record = await manager.get(args.record_id, tenant_id=args.tenant_id)
+        return record.model_dump(mode="json") if record is not None else None
+
+
+def _cmd_memory_inspect(args: argparse.Namespace) -> int:
+    configure_logging(get_settings())
+    result = asyncio.run(_run_memory_inspect(args))
+    if result is None:
+        print(json.dumps({"error": f"no memory record {args.record_id!r} found"}, indent=2))
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+async def _run_memory_delete(args: argparse.Namespace) -> dict[str, object] | None:
+    async with build_memory_manager(get_settings()) as manager:
+        if args.yes:
+            record = await manager.delete(args.record_id, tenant_id=args.tenant_id)
+        else:
+            record = await manager.get(args.record_id, tenant_id=args.tenant_id)
+        return record.model_dump(mode="json") if record is not None else None
+
+
+def _cmd_memory_delete(args: argparse.Namespace) -> int:
+    configure_logging(get_settings())
+    result = asyncio.run(_run_memory_delete(args))
+    if result is None:
+        print(json.dumps({"error": f"no memory record {args.record_id!r} found"}, indent=2))
+        return 1
+    if not args.yes:
+        print(
+            json.dumps({"would_delete": result, "note": "pass --yes to actually delete"}, indent=2)
+        )
+        return 1
+    print(json.dumps({"deleted": result}, indent=2))
+    return 0
+
+
+async def _run_memory_stats(args: argparse.Namespace) -> dict[str, int]:
+    kinds: tuple[MemoryKind, ...] = (
+        "working",
+        "session",
+        "episodic",
+        "semantic",
+        "procedural",
+    )
+    async with build_memory_manager(get_settings()) as manager:
+        counts: dict[str, int] = {}
+        for kind in kinds:
+            records = await manager.store.query(
+                MemoryQuery(kind=kind, tenant_id=args.tenant_id, k=10_000)
+            )
+            counts[kind] = len(records)
+        return counts
+
+
+def _cmd_memory_stats(args: argparse.Namespace) -> int:
+    configure_logging(get_settings())
+    result = asyncio.run(_run_memory_stats(args))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agentforge", description="AgentForge CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -526,7 +833,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stats_parser.set_defaults(func=_cmd_ingest_stats)
 
-    chunks_parser = subparsers.add_parser("chunks", help="document chunking subsystem (Phase 4)")
+    chunks_parser = subparsers.add_parser("chunks", help="document chunking subsystem (Phase 6)")
     chunks_subparsers = chunks_parser.add_subparsers(dest="chunks_command", required=True)
 
     list_strategies_parser = chunks_subparsers.add_parser(
@@ -556,7 +863,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     chunks_analyze_parser.set_defaults(func=_cmd_chunks_analyze)
 
-    kb_parser = subparsers.add_parser("kb", help="retrieval knowledge base (Phase 5)")
+    kb_parser = subparsers.add_parser("kb", help="retrieval knowledge base (Phase 7)")
     kb_subparsers = kb_parser.add_subparsers(dest="kb_command", required=True)
 
     kb_index_parser = kb_subparsers.add_parser(
@@ -670,6 +977,136 @@ def build_parser() -> argparse.ArgumentParser:
     )
     models_compare_parser.set_defaults(func=_cmd_models_compare)
 
+    agent_parser = subparsers.add_parser(
+        "agent", help="stateful multi-step agent reasoning & execution engine (Phase 4)"
+    )
+    agent_subparsers = agent_parser.add_subparsers(dest="agent_command", required=True)
+
+    agent_run_parser = agent_subparsers.add_parser("run", help="run one free-form agent task")
+    agent_run_parser.add_argument("--goal", required=True, help="the task's goal")
+    agent_run_parser.add_argument("--model-id", dest="model_id", required=True)
+    _add_agent_task_args(agent_run_parser)
+    agent_run_parser.set_defaults(func=_cmd_agent_run)
+
+    agent_workflow_parser = agent_subparsers.add_parser(
+        "run-workflow", help="run one of the three reference workflows"
+    )
+    agent_workflow_parser.add_argument(
+        "workflow", choices=("docs-investigation", "github-issue", "multi-source-qa")
+    )
+    agent_workflow_parser.add_argument(
+        "--question", default=None, help="docs-investigation / multi-source-qa"
+    )
+    agent_workflow_parser.add_argument("--owner", default=None, help="github-issue: repo owner")
+    agent_workflow_parser.add_argument("--repo", default=None, help="github-issue: repo name")
+    agent_workflow_parser.add_argument(
+        "--issue-number", dest="issue_number", type=int, default=None, help="github-issue"
+    )
+    agent_workflow_parser.add_argument("--model-id", dest="model_id", required=True)
+    _add_agent_task_args(agent_workflow_parser)
+    agent_workflow_parser.set_defaults(func=_cmd_agent_run_workflow)
+
+    agent_status_parser = agent_subparsers.add_parser(
+        "status", help="show a task's checkpointed state"
+    )
+    agent_status_parser.add_argument("task_id")
+    agent_status_parser.set_defaults(func=_cmd_agent_status)
+
+    agent_events_parser = agent_subparsers.add_parser(
+        "events", help="list a task's structured execution events"
+    )
+    agent_events_parser.add_argument("task_id")
+    agent_events_parser.set_defaults(func=_cmd_agent_events)
+
+    agent_resume_parser = agent_subparsers.add_parser("resume", help="resume a non-terminal task")
+    agent_resume_parser.add_argument("task_id")
+    agent_resume_parser.set_defaults(func=_cmd_agent_resume)
+
+    agent_cancel_parser = agent_subparsers.add_parser(
+        "cancel", help="cooperatively cancel a running task"
+    )
+    agent_cancel_parser.add_argument("task_id")
+    agent_cancel_parser.set_defaults(func=_cmd_agent_cancel)
+
+    agent_approve_parser = agent_subparsers.add_parser(
+        "approve", help="approve the pending write action for an awaiting-approval task"
+    )
+    agent_approve_parser.add_argument("task_id")
+    agent_approve_parser.set_defaults(func=_cmd_agent_approve)
+
+    memory_parser = subparsers.add_parser(
+        "memory", help="memory & context management subsystem (Phase 8)"
+    )
+    memory_subparsers = memory_parser.add_subparsers(dest="memory_command", required=True)
+
+    memory_write_parser = memory_subparsers.add_parser("write", help="write one memory record")
+    memory_write_parser.add_argument(
+        "kind", choices=("working", "session", "episodic", "semantic", "procedural")
+    )
+    memory_write_parser.add_argument("--content", required=True, help="the record's text")
+    memory_write_parser.add_argument("--task-id", dest="task_id", default=None)
+    memory_write_parser.add_argument("--session-id", dest="session_id", default=None)
+    memory_write_parser.add_argument("--tenant-id", dest="tenant_id", default=None)
+    memory_write_parser.add_argument("--confidence", type=float, default=0.9)
+    memory_write_parser.add_argument(
+        "--source-refs", dest="source_refs", default=None, help="comma-separated"
+    )
+    memory_write_parser.add_argument("--goal", default=None, help="episodic/procedural")
+    memory_write_parser.add_argument("--steps", default=None, help="procedural: comma-separated")
+    memory_write_parser.add_argument("--status", default=None, help="episodic: task status")
+    memory_write_parser.add_argument("--key", default=None, help="working: the scratch key")
+    memory_write_parser.add_argument("--role", default=None, help="session: user/assistant")
+    memory_write_parser.set_defaults(func=_cmd_memory_write)
+
+    memory_query_parser = memory_subparsers.add_parser(
+        "query", help="similarity query over semantic/procedural/episodic memory"
+    )
+    memory_query_parser.add_argument("kind", choices=("semantic", "procedural", "episodic"))
+    memory_query_parser.add_argument("text", help="the query text")
+    memory_query_parser.add_argument("--tenant-id", dest="tenant_id", default=None)
+    memory_query_parser.add_argument("--k", type=int, default=10)
+    memory_query_parser.set_defaults(func=_cmd_memory_query)
+
+    memory_list_parser = memory_subparsers.add_parser(
+        "list", help="plain filtered listing (no similarity ranking)"
+    )
+    memory_list_parser.add_argument(
+        "--kind",
+        choices=("working", "session", "episodic", "semantic", "procedural"),
+        default=None,
+    )
+    memory_list_parser.add_argument("--task-id", dest="task_id", default=None)
+    memory_list_parser.add_argument("--session-id", dest="session_id", default=None)
+    memory_list_parser.add_argument("--tenant-id", dest="tenant_id", default=None)
+    memory_list_parser.add_argument("--k", type=int, default=100)
+    memory_list_parser.add_argument(
+        "--include-expired", dest="include_expired", action="store_true"
+    )
+    memory_list_parser.set_defaults(func=_cmd_memory_list)
+
+    memory_inspect_parser = memory_subparsers.add_parser(
+        "inspect", help="show one memory record's full content"
+    )
+    memory_inspect_parser.add_argument("record_id")
+    memory_inspect_parser.add_argument("--tenant-id", dest="tenant_id", default=None)
+    memory_inspect_parser.set_defaults(func=_cmd_memory_inspect)
+
+    memory_delete_parser = memory_subparsers.add_parser(
+        "delete", help="delete one memory record (dry-run unless --yes)"
+    )
+    memory_delete_parser.add_argument("record_id")
+    memory_delete_parser.add_argument("--tenant-id", dest="tenant_id", default=None)
+    memory_delete_parser.add_argument(
+        "--yes", action="store_true", help="actually delete, instead of a dry run"
+    )
+    memory_delete_parser.set_defaults(func=_cmd_memory_delete)
+
+    memory_stats_parser = memory_subparsers.add_parser(
+        "stats", help="record counts per memory kind"
+    )
+    memory_stats_parser.add_argument("--tenant-id", dest="tenant_id", default=None)
+    memory_stats_parser.set_defaults(func=_cmd_memory_stats)
+
     return parser
 
 
@@ -690,6 +1127,13 @@ def main(argv: list[str] | None = None) -> int:
         and args.source is None
     ):
         parser.error("kb index requires either a source name or --all")
+    if getattr(args, "command", None) == "agent" and args.agent_command == "run-workflow":
+        if args.workflow == "github-issue" and (
+            args.owner is None or args.repo is None or args.issue_number is None
+        ):
+            parser.error("run-workflow github-issue requires --owner, --repo, and --issue-number")
+        if args.workflow in ("docs-investigation", "multi-source-qa") and args.question is None:
+            parser.error(f"run-workflow {args.workflow} requires --question")
     return int(args.func(args))
 
 

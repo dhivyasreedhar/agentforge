@@ -4,9 +4,9 @@ A model-agnostic framework for building, running, and evaluating autonomous LLM
 agents (reference application: incident investigation against the OpenTelemetry
 Demo; research contribution: adaptive budget-aware agent execution). See
 `README.md` for setup and `docs/ARCHITECTURE.md` / `docs/ROADMAP.md` for design and
-current status — status is Phase 2 (universal tool execution framework), Phase 3
-(model inference gateway), and Phase 7 (embeddings & hybrid RAG) done, as of this
-writing; Phases 4–6 and 8–12 not started.
+current status — status is Phases 0–4 and 6–8 done (including the agent reasoning/
+execution engine, Phase 4, and the memory & context management subsystem, Phase 8),
+as of this writing; Phases 5, 9, 10, 11 not started.
 
 ## Working in this repo
 
@@ -20,10 +20,12 @@ writing; Phases 4–6 and 8–12 not started.
   `README.md` for the full list.
 - `src/agentforge/core` is the only package other subpackages may depend on;
   subpackages don't depend on each other directly, only through `core`'s typed
-  `Protocol` interfaces. See `docs/ARCHITECTURE.md` Section 3. One narrow, documented
-  exception: `retrieval/` imports Qdrant collection/point-id constants from
-  `ingestion/embedding/qdrant_schema.py` (both sides must agree on the same schema —
-  infrastructure identity, not a swappable implementation) — see that file's docstring.
+  `Protocol` interfaces. See `docs/ARCHITECTURE.md` Section 3 for the full list of
+  narrow, documented exceptions (structural protocols shaped to match a real class
+  exactly — `ToolCatalog`/`ToolExecutorProtocol`/`MemoryWriter`; generic-utility reuse
+  of the tokenizer/embedding provider; `retrieval`'s and `memory`'s own, separately-
+  schemaed Qdrant collections) — never add a new cross-package import without naming
+  it there the same way.
 - Don't add dependencies, abstractions, or infrastructure (new DB clients, new
   frameworks) ahead of the phase that actually uses them — this project is
   deliberately built incrementally; see `docs/adr/` for the recorded decisions on

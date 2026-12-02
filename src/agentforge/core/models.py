@@ -36,14 +36,19 @@ class CostEstimate(BaseModel):
 
 
 class Budget(BaseModel):
-    """A run's resource budget and what has been spent against it so far."""
+    """A run's resource budget and what has been spent against it so far. Covers all
+    four dimensions an agent task's execution budget must respect — steps, elapsed
+    time, tokens, and money — not just the three originally sketched.
+    """
 
     total_tokens: NonNegativeInt
     total_usd: Decimal = Field(ge=0)
     total_seconds: NonNegativeFloat
+    max_steps: NonNegativeInt
     spent_tokens: NonNegativeInt = 0
     spent_usd: Decimal = Field(default=Decimal(0), ge=0)
     spent_seconds: NonNegativeFloat = 0.0
+    spent_steps: NonNegativeInt = 0
 
     @property
     def remaining_tokens(self) -> int:
@@ -58,11 +63,16 @@ class Budget(BaseModel):
         return self.total_seconds - self.spent_seconds
 
     @property
+    def remaining_steps(self) -> int:
+        return self.max_steps - self.spent_steps
+
+    @property
     def is_exhausted(self) -> bool:
         return (
             self.spent_tokens >= self.total_tokens
             or self.spent_usd >= self.total_usd
             or self.spent_seconds >= self.total_seconds
+            or self.spent_steps >= self.max_steps
         )
 
 
@@ -219,38 +229,171 @@ class ToolExecutionTrace(BaseModel):
     error: ToolError | None = None
 
 
-PlanNodeStatus = Literal["pending", "running", "done", "failed", "skipped"]
+AgentStrategy = Literal["react", "plan_and_execute", "planner_executor_verifier"]
+PlanStepStatus = Literal[
+    "pending", "ready", "running", "done", "failed", "skipped", "awaiting_approval"
+]
+PlanStepKind = Literal["tool_call", "model_call"]
+AgentRunStatus = Literal[
+    "running", "awaiting_approval", "done", "failed", "budget_exhausted", "cancelled"
+]
+EvidenceSourceKind = Literal["tool_result", "retrieval_result"]
 
 
-class PlanNode(BaseModel):
-    """A single node in an investigation's plan DAG."""
-
-    node_id: str
-    goal: str
-    depends_on: list[str] = Field(default_factory=list)
-    status: PlanNodeStatus = "pending"
-
-
-class Plan(BaseModel):
-    """An investigation plan: a DAG of PlanNodes, edges given by depends_on."""
-
-    nodes: list[PlanNode] = Field(default_factory=list)
-
-
-RunStatus = Literal["running", "done", "failed", "budget_exhausted"]
-
-
-class InvestigationRun(BaseModel):
-    """The aggregate root for a single incident investigation. See
-    docs/ARCHITECTURE.md Section 6 for the checkpointing strategy this is persisted
-    under, once an orchestration subsystem exists to persist it (Phase 1+).
+class StepDependency(BaseModel):
+    """An explicit DAG edge: `step_id` cannot start until `depends_on_step_id` is
+    `done`. Edges are listed separately from `ExecutionPlan.steps` rather than as a
+    `depends_on` field on each step, so the plan's graph structure is a first-class,
+    independently-validatable object (cycle detection, dependency-existence checks)
+    rather than scattered across node fields.
     """
 
-    run_id: str
-    status: RunStatus = "running"
-    plan: Plan
+    step_id: str
+    depends_on_step_id: str
+
+
+class PlanStep(BaseModel):
+    """A single node in an `ExecutionPlan`'s DAG. `description` is the only required
+    explanation of what this step does and why — a concise, human-readable summary,
+    never a dumped model chain-of-thought.
+    """
+
+    step_id: str
+    description: str
+    kind: PlanStepKind
+    tool_name: str | None = None
+    tool_arguments: dict[str, Any] | None = None
+    """May contain Phase 2's `{"$ref": "step:<id>.output.<path>"}` markers pointing at
+    a prior step's real recorded output — see `agents/grounding.py`. A literal value
+    is never silently reinterpreted as a reference, the same anti-fabrication
+    guarantee Phase 2's tool `$ref`s give.
+    """
+    status: PlanStepStatus = "pending"
+
+
+class ExecutionPlan(BaseModel):
+    """A directed acyclic graph of `PlanStep`s, edges given by `dependencies` —
+    produced by a `Planner` and revised in place (`version` incremented) on replan.
+    Carries its own `goal` so a plan is self-contained: a `Planner.replan` call, a
+    `Verifier`, and an event/UI rendering all need "what is this plan for," not just
+    "what are its steps."
+    """
+
+    plan_id: str
+    goal: str
+    steps: list[PlanStep] = Field(default_factory=list)
+    dependencies: list[StepDependency] = Field(default_factory=list)
+    version: NonNegativeInt = 1
+
+
+class EvidenceReference(BaseModel):
+    """A single piece of evidence gathered during execution, with explicit
+    provenance back to the step that produced it — content a `Verifier` reasons
+    over, never an unverified model claim.
+    """
+
+    evidence_id: str
+    source_step_id: str
+    source_kind: EvidenceSourceKind
+    content: str
+    citation: str
+
+
+class AgentTask(BaseModel):
+    """A user-submitted goal for the agent to pursue — the entry point for every
+    execution strategy.
+    """
+
+    task_id: str
+    goal: str
+    strategy: AgentStrategy
     budget: Budget
+    model_id: str
+    max_replan_rounds: NonNegativeInt = 3
+    """Bounded recovery: how many replan rounds `planner_executor_verifier` (and the
+    single failure-triggered replan `plan_and_execute` allows) may use — separate
+    from a tool's own per-call retry budget (Phase 2's `ToolDefinition.max_retries`).
+    """
     created_at: datetime
+
+
+class AgentState(BaseModel):
+    """The full resumable state of one `AgentTask` run — what gets checkpointed and
+    what a resume reads back (ARCHITECTURE.md Section 6's dual event-log + state-
+    snapshot design; `ExecutionEvent`s are the event log, this is the snapshot).
+
+    Carries `strategy`/`model_id`/`max_replan_rounds`/`created_at` — the rest of
+    `AgentTask`'s fields, beyond `goal` (on `plan.goal`) and `budget` (here) — so a
+    fresh orchestrator process holding nothing but a `task_id` and a `CheckpointStore`
+    can reconstruct the full original `AgentTask` and actually resume. Without these,
+    "resumable" would secretly depend on the caller still holding the original
+    in-memory `AgentTask`, which a real crash-and-restart cannot assume.
+    """
+
+    task_id: str
+    status: AgentRunStatus
+    plan: ExecutionPlan
+    budget: Budget
+    strategy: AgentStrategy
+    model_id: str
+    max_replan_rounds: NonNegativeInt = 3
+    created_at: datetime
+    evidence: list[EvidenceReference] = Field(default_factory=list)
+    step_results: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    """`step_id` -> that step's raw output, the grounding source for later steps'
+    `$ref`s (see `PlanStep.tool_arguments`).
+    """
+    replan_rounds_used: NonNegativeInt = 0
+    updated_at: datetime
+
+
+ExecutionEventType = Literal[
+    "task_started",
+    "plan_created",
+    "plan_revised",
+    "step_started",
+    "step_succeeded",
+    "step_failed",
+    "step_awaiting_approval",
+    "approval_granted",
+    "approval_denied",
+    "verification_completed",
+    "budget_exhausted",
+    "task_completed",
+    "task_failed",
+    "task_cancelled",
+]
+
+
+class ExecutionEvent(BaseModel):
+    """A single structured execution event — suitable for observability streaming
+    and frontend visualization. `summary` is always a concise, human-readable
+    sentence, never a model's raw internal chain-of-thought.
+    """
+
+    event_id: str
+    task_id: str
+    event_type: ExecutionEventType
+    occurred_at: datetime
+    step_id: str | None = None
+    summary: str
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExecutionResult(BaseModel):
+    """The final, user-facing outcome of an `AgentTask` run."""
+
+    task_id: str
+    status: AgentRunStatus
+    summary: str
+    evidence: list[EvidenceReference] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    """Every failed/skipped step or budget shortfall, named explicitly — the
+    architectural enforcement of "never let a model fill in missing evidence"
+    (`ARCHITECTURE.md` Section 7): gaps are always visible here, never silently
+    dropped from the result.
+    """
+    budget_spent: Budget
 
 
 class ModelToolCall(BaseModel):
@@ -382,13 +525,61 @@ class RoutingPolicy(BaseModel):
     model_ids: list[str]
 
 
-class SemanticFact(BaseModel):
-    """A distilled, long-lived fact written to semantic memory."""
+MemoryKind = Literal["working", "session", "episodic", "semantic", "procedural"]
+MemoryRecordStatus = Literal["active", "superseded", "expired", "deleted"]
 
-    fact_id: str
-    text: str
-    source: str
+
+class MemoryRecord(BaseModel):
+    """A single persisted memory record, uniform across all five memory kinds
+    (`MemoryKind`) — kind-specific behavior (scoring, dedup, expiration, write
+    validation) is layered on top in `agentforge.memory`, not baked into this shape,
+    the same way `agents/budget.py` layers policy on top of the plain `Budget` model.
+
+    `task_id`/`session_id`/`tenant_id` are the isolation axes: a query is only ever
+    scoped by the caller's own task/session/tenant, never leaking across them (see
+    `MemoryStore` in protocols.py). `source_refs` is this model's provenance trail —
+    e.g. `"step:s1"`, `"tool:search"` — the same anti-fabrication posture Phase 4's
+    `EvidenceReference` takes: a semantic/procedural record with no `source_refs` is
+    rejected by `MemoryWritePolicy` before it is ever written (see
+    `agentforge.memory.write_policy`), so a model's bare, ungrounded assertion is
+    never silently promoted to a persistent fact.
+    """
+
+    record_id: str
+    kind: MemoryKind
+    task_id: str | None = None
+    session_id: str | None = None
+    tenant_id: str | None = None
+    content: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    source_refs: list[str] = Field(default_factory=list)
+    status: MemoryRecordStatus = "active"
+    version: NonNegativeInt = 1
+    supersedes_record_id: str | None = None
+    """Set when this record was written to replace a contradicted prior record —
+    the prior record is marked `superseded`, not deleted, so the contradiction's
+    history stays inspectable rather than silently overwritten.
+    """
     created_at: datetime
+    updated_at: datetime
+    expires_at: datetime | None = None
+
+
+class MemoryQuery(BaseModel):
+    """A query against a `MemoryStore`. `text`, when set, requests similarity
+    ranking (only meaningful for kinds with an embedding — semantic/episodic/
+    procedural); otherwise `query()` returns plain filtered matches.
+    """
+
+    kind: MemoryKind | None = None
+    task_id: str | None = None
+    session_id: str | None = None
+    tenant_id: str | None = None
+    text: str | None = None
+    k: NonNegativeInt = 10
+    min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    include_expired: bool = False
 
 
 class StepBudget(BaseModel):

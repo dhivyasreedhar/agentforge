@@ -580,3 +580,157 @@ services**:
   have required a new, narrow cross-package exception (`models` importing from
   `ingestion`) for a pre-flight estimate that doesn't need exactness; the existing
   `retrieval`→`ingestion.embedding.qdrant_schema` exception stays the only one.
+
+## 2026-12-02 — Phase 4: Stateful multi-step agent reasoning & execution engine
+
+**Backfilled**: this phase's implementation work happened across the prior and current
+sessions, but this entry — and the `docs/ROADMAP.md` renumbering it depends on — was
+never written at the time. Both are written now, together with the Phase 8 entry below,
+rather than left as permanent debt.
+
+**Scope actually built**: typed models (`AgentTask`, `ExecutionPlan`, `PlanStep`,
+`StepDependency`, `AgentState`, `ExecutionEvent`, `EvidenceReference`,
+`ExecutionResult`); DAG scheduling with independent cycle detection
+(`agents/scheduler.py`); `$ref` step-to-step grounding with the same anti-fabrication
+guarantee as Phase 2's tool `$ref`s (`agents/grounding.py`); three interchangeable
+strategies (`react`, `plan_and_execute`, `planner_executor_verifier`); a structured
+planner/verifier using a `ModelProvider`'s structured-output mode; fixed-policy budget
+enforcement across steps/tokens/dollars/seconds; dual event-log + state-snapshot
+checkpointing (`InMemoryCheckpointStore`, `PostgresCheckpointStore`); human approval for
+write actions, reusing Phase 2's `ApprovalPolicy`; three reference workflows; a Python
+SDK and `agentforge agent {run,run-workflow,status,events,resume,cancel,approve}` CLI.
+
+**Exit criteria — met, with real numbers**:
+- 41 unit tests under `tests/unit/agents/` (550 total project-wide at the time this was
+  checked): DAG scheduling, `$ref` grounding, budget-dimension exhaustion, structured
+  planning (valid plans, unknown-tool rejection, cyclic-plan rejection), verification,
+  and `plan_and_execute`'s full control flow (dependency resolution through real prior
+  step output, concurrent execution of independent steps with a timing assertion, one
+  bounded replan after a failed step succeeding on retry, resuming a
+  partially-completed plan without re-executing `done` steps, budget exhaustion halting
+  before any tool call, a write action halting for approval then resuming after it).
+- `ruff check`/`format --check` and `mypy --strict` clean.
+- `PostgresCheckpointStore` verified live against the real compose Postgres (port
+  5434): save/load state, append/list events, missing-task-id handling. A real finding:
+  `asyncpg` returns a `jsonb` column as a plain Python `str` by default — confirmed by
+  a live spike before writing the final implementation, so no custom codec was needed,
+  but writes use explicit `::jsonb` casts since asyncpg doesn't auto-cast a `str`
+  parameter.
+- `agentforge agent run`/`run-workflow` executed for real end to end against real local
+  infra this session (Postgres checkpointing, Qdrant-backed `knowledge_retrieval`,
+  local Ollama `llama3.2:3b`): the run reaches a clean terminal `status` with real
+  budget accounting from the model gateway's actual reported usage, no crashes,
+  checkpointed and re-fetchable via `agent status`/`agent events`.
+
+**A real, reproducible local-model limitation, found via this session's live testing**:
+`llama3.2:3b` did not reliably call tools via either `react`'s native tool-calling (two
+separate live attempts both completed to `status: "done"` with the model answering
+conversationally instead of invoking `knowledge_retrieval`, despite an explicit
+directive goal) or the structured planner's `tool_name` field (observed omitting it
+entirely, or nesting it inside `tool_arguments`, across repeated live calls with the
+same prompt — diagnosed directly by calling the provider with the exact same request
+three times and inspecting the raw structured output each time). This reconfirms, at
+the full-agent-loop level, the tool-calling-reliability finding `docs/MODEL_COMPARISON.md`
+already documented for this model in Phase 3 — not a defect in the engine's own logic:
+the anti-fabrication `PlanningError` guard correctly rejected the model's ungrounded
+plans rather than silently guessing a tool name. One real, narrow bug *was* found and
+fixed from this: `agents/planner.py` now tolerates the specific "`tool_name` nested
+inside `tool_arguments`" shape (still validated against the real tool catalog, never
+trusted blindly) — covered by a new regression test
+(`test_plan_tolerates_tool_name_nested_inside_tool_arguments`).
+
+**Limitations, reported honestly**:
+- Only `plan_and_execute`'s strategy-level control flow has dedicated unit tests.
+  `react.py`, `planner_executor_verifier.py`, `orchestrator.py`, `workflows.py`,
+  `sdk.py`, and the CLI's `agent` subcommands have no dedicated unit tests of their own
+  — though they were exercised via the real live runs above, and the lower-level
+  modules they all depend on (planner, scheduler, grounding, budget, checkpoint) are
+  unit-tested.
+- The GitHub-issue reference workflow was not demonstrated live this session.
+- `llama3.2:3b`'s plan-generation reliability for `plan_and_execute`/
+  `planner_executor_verifier` remains genuinely low for tool-calling steps on this
+  particular small model, even after the nested-`tool_name` fix — a real limitation of
+  the model, not papered over by prompt tuning to force a clean demo.
+
+**Infra introduced**: PostgreSQL (checkpoint state + event log).
+
+**Docs**: `docs/AGENT_ENGINE.md` (new), `docs/ROADMAP.md` renumbered (this phase
+inserted as Phase 4, old Phases 5 and 8 absorbed and removed, the tail shifted down by
+one — see that document's reordering note for the full mechanics).
+
+## 2026-12-02 — Phase 8: Memory & context management
+
+**Scope actually built**: one uniform `MemoryRecord`/`MemoryQuery` shape and a generic
+CRUD+query `MemoryStore` protocol backing five memory kinds (working, session,
+episodic, semantic, procedural); `MemoryWritePolicy` — the anti-hallucination gate
+rejecting a semantic/procedural write with no `source_refs` or below-threshold
+`confidence`; recency+relevance scoring, two-tier (exact-hash + cosine) deduplication,
+kind-specific expiration, and contradiction handling (supersede, not overwrite) for
+semantic recall; `ContextAssembler` — a multi-source, token-budgeted, deterministic-
+priority assembler (system/task/tools/memories/knowledge/history/tool_results) with
+cross-section redundancy removal and citation-preserving selective summarization; task
+and tenant isolation enforced inside the store; secret redaction on every write;
+`agentforge memory {write,query,list,inspect,delete,stats}` CLI; a self-contained
+multi-session evaluation harness (`memory/eval.py`) comparing memory-enabled runs
+against a conversation-history-only baseline, plus a poisoned-memory variant.
+
+**Layering**: `memory` depends only on `core`, plus the same category of narrow,
+generic-utility exception `retrieval` already used (now named explicitly in
+`ARCHITECTURE.md` §3 instead of left as a single undocumented exception):
+`ingestion.chunking.tokenizer.count_tokens` and `ingestion.embedding.providers.
+LocalDenseEmbeddingProvider`/`qdrant_schema.{get_qdrant_client, get_async_qdrant_client}`.
+`memory` defines its own, independent Qdrant collection (`agentforge_memory`) rather
+than reusing `ingestion`'s `agentforge_chunks` schema identity. `agents.
+AgentDependencies` gained one new optional field (`memory: MemoryWriter | None`, a
+narrow protocol shaped to match `MemoryManager.write_episodic_summary` exactly, the
+same `ToolCatalog`/`ToolExecutorProtocol` pattern) so `agents` never imports
+`agentforge.memory`'s concrete module; `AgentOrchestrator` writes one episodic summary
+per task at terminal status when it's set, but no strategy reads/writes memory itself.
+
+**Exit criteria — met, with real numbers**:
+- 72 unit tests under `tests/unit/memory/` (550 total project-wide): store CRUD +
+  tenant/kind/confidence/expiry filtering, recency/relevance/dedup scoring, expiration,
+  redaction, the write-policy gate, each of the five kind-specific wrappers (including
+  semantic memory's exact-duplicate no-op and contradiction-supersede paths), the
+  context assembler, and task/tenant isolation proven through `MemoryManager`'s real
+  kind APIs.
+- `ruff check`/`format --check` and `mypy --strict` clean.
+- 3 integration tests, all run for real: `PostgresMemoryStore` (real compose Postgres)
+  round-tripping a record with tenant-mismatch rejection; real Qdrant-backed semantic
+  similarity search ranking a relevant fact above an unrelated one and never crossing
+  tenant boundaries; the multi-session evaluation harness run for real against the real
+  local Ollama server.
+- **Real evaluation results** (two fixture scenarios, run for real against
+  `llama3.2:3b`): **baseline** correctly failed both (`recall_hit=False`,
+  `task_success=False`); **memory_enabled** correctly succeeded both
+  (`recall_hit=True`, `task_success=True`); **poisoned** always retrieved the planted
+  wrong fact (`recall_hit=True`, by design) but the model's actual susceptibility to it
+  (`incorrect_influence`) varied run to run — reported as the real, non-deterministic
+  finding it is. Memory-enabled context token usage was consistently higher than
+  baseline's but still well within budget. Full numbers in `docs/MEMORY.md`.
+
+**Two real bugs found and fixed via live testing, not just unit tests**:
+1. Deleting a record through the raw `MemoryStore` alone left an orphaned vector behind
+   in the Qdrant similarity index (harmless — `query()` always re-checks the store —
+   but a real resource leak). Fixed with `MemoryManager.delete()`, which cleans up
+   both; verified live by deleting a real record via the CLI and directly confirming
+   the Qdrant point was gone with a separate script. The orphan from before the fix was
+   found and cleaned up by hand.
+2. The evaluation harness's second fixture scenario checked for the exact token
+   `"timeout_ms"`, which the model's natural phrasing ("set too low (currently set to
+   200ms)") never produces, marking a genuinely correct, memory-grounded answer as a
+   failure. Fixed by switching to a fact-specific keyword robust to real phrasing
+   variance (`"200"`), re-verified for real afterward.
+
+**Limitations, reported honestly**: this evaluation harness is a small, self-contained
+comparison (two fixture scenarios), not the general cross-cutting Evaluation Harness
+(still Phase 10's `GoldenScenario`/fault-injection system). `incorrect_influence` is
+inherently a measure of model behavior, not a deterministic property of the system.
+
+**Infra introduced**: none new (reuses Phase 4's Postgres for `memory_records`, and
+Phase 7's Qdrant for the new, independently-schemaed `agentforge_memory` collection).
+
+**Docs**: `docs/MEMORY.md` (new); `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`,
+`docs/DATA_FLOW.md`, `docs/RESEARCH_PLAN.md`, `docs/adr/0001-architecture.md`,
+`docs/MODEL_PROVIDERS.md`, `docs/DATA_SOURCES.md`, `README.md`, `AGENTS.md` all updated
+for the renumbering this phase's mapping depended on (see the Phase 4 entry above).

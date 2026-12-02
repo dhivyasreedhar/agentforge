@@ -124,7 +124,7 @@ resuming a partial stream isn't a well-defined operation across providers.
 `configs/models/registry.yaml`'s `routes` section defines named, ordered fallback
 chains (`RoutingPolicy`). `ModelGateway.complete_with_routing(request, route=...)` tries
 each `model_id` in order, returning the first success or raising
-`AllRoutesExhaustedError`. This is explicitly the fixed-policy baseline, not Phase 12's
+`AllRoutesExhaustedError`. This is explicitly the fixed-policy baseline, not Phase 11's
 adaptive, learned router — the request was explicit that the adaptive router is out of
 scope for this phase.
 

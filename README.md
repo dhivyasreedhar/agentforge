@@ -5,19 +5,24 @@ agents. Its reference application is autonomous engineering-incident investigati
 against the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo).
 Its original research contribution is **adaptive, budget-aware agent execution**.
 
-**Status: Phase 2 (Universal Tool Execution Framework), Phase 3 (Model Inference
-Gateway), and Phase 7 (Embeddings & Hybrid RAG) done** — Phases 4–6 and 8–12 not
-started. No multi-step agent loop exists yet, but real LLM calls do (Phase 3). What
-exists today: the project scaffold (Phase 0), a config-driven ingestion pipeline
-(Phase 1) pulling real documents from five public sources, a reusable asynchronous tool
-execution engine (Phase 2) with five adapter kinds and seven real integrations, a
-provider-independent model inference gateway (Phase 3) with real OpenAI/Anthropic/
-local-model adapters, a chunking subsystem (Phase 6) with five comparable strategies,
-and a retrieval infrastructure (Phase 7) — embeddings, Qdrant indexing, and eight
-retrieval strategies (dense, sparse, hybrid, filtered, reranked, parent-child, query
-decomposition, multi-hop) — turning those chunks into a queryable, benchmarked
-knowledge base. See `docs/ROADMAP.md` for what each later phase adds, and
-`docs/ARCHITECTURE.md` for the target design everything here builds toward.
+**Status: Phases 0–4 and 6–8 done** — Phases 5, 9, 10, 11 not started (see
+`docs/ROADMAP.md` for the current phase table and why the numbering isn't sequential
+by name). A real multi-step agent loop exists (Phase 4): three interchangeable
+execution strategies, DAG planning with explicit dependencies, budgets, Postgres
+checkpointing/resume, human approval for writes, and a CLI/SDK — plus a standalone
+memory subsystem (Phase 8): five memory kinds with provenance/confidence/versioning, an
+anti-hallucination write-policy gate, and a multi-source, token-budgeted context
+assembler. What exists today: the project scaffold (Phase 0), a config-driven ingestion
+pipeline (Phase 1) pulling real documents from five public sources, a reusable
+asynchronous tool execution engine (Phase 2) with five adapter kinds and seven real
+integrations, a provider-independent model inference gateway (Phase 3) with real
+OpenAI/Anthropic/local-model adapters, the agent reasoning/execution engine (Phase 4), a
+chunking subsystem (Phase 6) with five comparable strategies, a retrieval infrastructure
+(Phase 7) — embeddings, Qdrant indexing, and eight retrieval strategies (dense, sparse,
+hybrid, filtered, reranked, parent-child, query decomposition, multi-hop) — turning
+those chunks into a queryable, benchmarked knowledge base, and the memory & context
+management subsystem (Phase 8). See `docs/ROADMAP.md` for what each later phase adds,
+and `docs/ARCHITECTURE.md` for the target design everything here builds toward.
 
 ## Setup
 
@@ -136,6 +141,35 @@ authenticated call this session — stated plainly, not claimed otherwise. Model
 identifiers and pricing live entirely in `configs/models/registry.yaml`, never
 hardcoded in adapter code.
 
+## Agent reasoning & execution engine (Phase 4)
+
+A standalone agent orchestration engine integrating Phase 2's tools and Phase 3's model
+gateway — three interchangeable strategies (ReAct-style iterative tool use,
+Plan-and-Execute with one bounded replan, Planner-Executor-Verifier with
+verifier-gated replanning), explicit-dependency DAG plans, `$ref`-based step-to-step
+data flow with the same anti-fabrication guarantee as Phase 2's tool `$ref`s, fixed
+execution budgets, Postgres checkpointing/resume, cooperative cancellation, and human
+approval for write actions (reusing Phase 2's existing approval mechanism). Three
+reference workflows ship out of the box: technical docs investigation, GitHub issue
+investigation, and multi-source engineering Q&A.
+
+```bash
+make compose-up
+export DATABASE_URL=postgresql://agentforge:agentforge@localhost:5434/agentforge
+uv run agentforge agent run --goal "..." --model-id llama3.2:3b --strategy react
+uv run agentforge agent run-workflow docs-investigation --question "..." --model-id llama3.2:3b
+uv run agentforge agent status <task_id>
+uv run agentforge agent resume <task_id>
+```
+
+Verified live against real local infra (Postgres checkpointing, Qdrant-backed
+`knowledge_retrieval`, local Ollama `llama3.2:3b`): a task runs to a clean terminal
+status with real budget accounting, no crashes. A real, reproducible finding from that
+testing: `llama3.2:3b`'s tool-calling and structured-output `tool_name` field are both
+unreliable for this small local model (consistent with Phase 3's documented finding) —
+the engine's `PlanningError` anti-fabrication guard correctly rejects what it can't
+verify rather than guessing.
+
 ## Document processing & chunking (Phase 6)
 
 Chunks whatever Phase 1 already ingested — no network involved. Five strategies,
@@ -179,6 +213,34 @@ Unit tests use deterministic fake embedders (zero network, zero real models — 
 `tests/fakes.py`); real-model tests are in `tests/integration/`, marked `integration`
 and skipped by default.
 
+## Memory & context management (Phase 8)
+
+Five memory kinds behind one generic, swappable `MemoryStore` protocol — working,
+session, episodic, semantic, procedural — sharing a uniform `MemoryRecord` shape
+(provenance, timestamps, confidence, task/session/tenant scope, version,
+contradiction chain). `MemoryWritePolicy` is the anti-hallucination gate: a
+semantic/procedural write with no real evidence (`source_refs`) or low confidence is
+rejected outright, never silently promoted to a persistent fact. Recency+relevance
+scoring, two-tier deduplication, expiration, and contradiction handling (supersede, not
+overwrite) for semantic recall. `ContextAssembler` combines system instructions, task,
+history, retrieved knowledge, memories, tool definitions, and tool results under one
+deterministic, token-budgeted priority order, with redundancy removal and
+citation-preserving selective summarization. Task/tenant isolation is enforced inside
+the store itself.
+
+```bash
+export QDRANT_URL=http://localhost:6333
+uv run agentforge memory write semantic --content "..." --confidence 0.9 --source-refs tool:x
+uv run agentforge memory query semantic "..." --k 5
+uv run agentforge memory stats
+uv run agentforge memory delete <record_id> --yes   # dry-run unless --yes
+```
+
+A self-contained multi-session evaluation harness (`agentforge.memory.eval`) compares
+memory-enabled runs against a conversation-history-only baseline, plus a
+poisoned-memory variant measuring incorrect-memory influence — run for real against
+local Ollama; see `docs/MEMORY.md` for the real results and methodology.
+
 ## API
 
 ```bash
@@ -212,7 +274,7 @@ found on a development machine; see the comment in `docker-compose.yml`.
 src/agentforge/
 ├── core/            # value objects, typed Protocol interfaces, errors, config, logging, health — implemented
 ├── api/             # FastAPI app (health/info only this phase) — implemented
-├── cli.py           # minimal CLI (version, healthcheck, ingest, chunks, kb, tools, models) — implemented
+├── cli.py           # minimal CLI (version, healthcheck, ingest, chunks, kb, tools, models, agent, memory) — implemented
 ├── ingestion/       # connectors, parsers, pipeline, manifests/checkpoints/reports — implemented (Phase 1)
 │   ├── chunking/    # 5 chunking strategies, tokenizer, pipeline, analysis — implemented (Phase 6)
 │   └── embedding/   # providers, cache, indexer, Qdrant schema — implemented (Phase 7)
@@ -220,10 +282,10 @@ src/agentforge/
 ├── tools/           # registry, executor, 5 adapter kinds (Python/REST/OpenAPI/MCP/DB) — implemented (Phase 2)
 ├── integrations/    # knowledge retrieval, GitHub, Postgres, source/log search tools — implemented (Phase 2)
 ├── models/          # Model Gateway, capability registry, OpenAI/Anthropic/local adapters — implemented (Phase 3)
-├── agents/          # planning, orchestration, budget control — empty until Phase 5/8/12
-├── memory/          # episodic/semantic/session memory — empty until Phase 5/9
-├── evaluation/      # golden-scenario evaluation harness — empty until Phase 11
-└── observability/   # event streaming, self-instrumentation — empty until Phase 10
+├── agents/          # planning, orchestration, budget control, 3 execution strategies — implemented (Phase 4)
+├── memory/          # working/session/episodic/semantic/procedural, write policy, context assembler — implemented (Phase 8)
+├── evaluation/      # golden-scenario evaluation harness — empty until Phase 10
+└── observability/   # event streaming, self-instrumentation — empty until Phase 9
 ```
 
 "Empty until Phase N" packages contain only a docstring naming their future
@@ -247,6 +309,11 @@ responsibility — no placeholder classes or unused abstractions.
   and tradeoffs
 - `docs/RETRIEVAL_ANALYSIS.md` — Phase 7's real retrieval benchmark results, bugs found
   and fixed, and tradeoffs
+- `docs/AGENT_ENGINE.md` — Phase 4's agent engine: strategies, models, the `$ref`
+  grounding convention, and honesty caveats on what was/wasn't verified live
+- `docs/MEMORY.md` — Phase 8's memory subsystem: record shape, write policy,
+  scoring/dedup/expiration, context assembly, isolation/redaction, and real evaluation
+  results
 - `docs/adr/` — architecture decision records
 - `docs/progress-log.md` — dated, append-only record of what's actually been done
 

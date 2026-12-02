@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from agentforge.agents.checkpoint import InMemoryCheckpointStore
+from agentforge.agents.runtime import AgentDependencies
+from agentforge.agents.strategies.plan_and_execute import PlanAndExecuteStrategy
+from agentforge.core.models import (
+    AgentState,
+    AgentTask,
+    Budget,
+    CompletionResponse,
+    CostEstimate,
+    ExecutionPlan,
+    PlanStep,
+    StepDependency,
+    TokenUsage,
+    ToolError,
+    ToolResult,
+)
+from agentforge.core.protocols import ModelProvider
+from tests.fakes import FakeModelProvider
+from tests.unit.agents._fakes import FakeToolCatalog, FakeToolExecutor, make_tool_definition
+
+
+def _budget(**overrides: object) -> Budget:
+    defaults: dict[str, object] = {
+        "total_tokens": 100_000,
+        "total_usd": Decimal("10.00"),
+        "total_seconds": 600.0,
+        "max_steps": 20,
+    }
+    defaults.update(overrides)
+    return Budget(**defaults)  # type: ignore[arg-type]
+
+
+def _task(**overrides: object) -> AgentTask:
+    defaults: dict[str, object] = {
+        "task_id": "t1",
+        "goal": "investigate",
+        "strategy": "plan_and_execute",
+        "budget": _budget(),
+        "model_id": "fake-model",
+        "created_at": datetime.now(UTC),
+    }
+    defaults.update(overrides)
+    return AgentTask(**defaults)  # type: ignore[arg-type]
+
+
+def _state(task: AgentTask, plan: ExecutionPlan, **overrides: object) -> AgentState:
+    defaults: dict[str, object] = {
+        "task_id": task.task_id,
+        "status": "running",
+        "plan": plan,
+        "budget": task.budget,
+        "strategy": task.strategy,
+        "model_id": task.model_id,
+        "max_replan_rounds": task.max_replan_rounds,
+        "created_at": task.created_at,
+        "updated_at": task.created_at,
+    }
+    defaults.update(overrides)
+    return AgentState(**defaults)  # type: ignore[arg-type]
+
+
+def _deps(
+    executor: FakeToolExecutor, tool_names: list[str], model: ModelProvider | None = None
+) -> AgentDependencies:
+    return AgentDependencies(
+        model=model or FakeModelProvider(),
+        tool_catalog=FakeToolCatalog([make_tool_definition(name) for name in tool_names]),
+        tool_executor=executor,
+        checkpoint_store=InMemoryCheckpointStore(),
+    )
+
+
+async def test_dependency_resolution_passes_real_prior_output_through_a_ref() -> None:
+    plan = ExecutionPlan(
+        plan_id="p1",
+        goal="investigate",
+        steps=[
+            PlanStep(step_id="s1", description="lookup", kind="tool_call", tool_name="lookup"),
+            PlanStep(
+                step_id="s2",
+                description="use result",
+                kind="tool_call",
+                tool_name="use_result",
+                tool_arguments={"id": {"$ref": "step:s1.output.id"}},
+            ),
+        ],
+        dependencies=[StepDependency(step_id="s2", depends_on_step_id="s1")],
+    )
+    task = _task()
+    state = _state(task, plan)
+
+    received_id: dict[str, object] = {}
+
+    async def lookup(invocation: object) -> ToolResult:
+        return ToolResult(
+            invocation_id=invocation.invocation_id,  # type: ignore[attr-defined]
+            tool_name="lookup",
+            ok=True,
+            output={"id": "abc123"},
+            latency_seconds=0.001,
+        )
+
+    async def use_result(invocation: object) -> ToolResult:
+        received_id["id"] = invocation.arguments["id"]  # type: ignore[attr-defined]
+        return ToolResult(
+            invocation_id=invocation.invocation_id,  # type: ignore[attr-defined]
+            tool_name="use_result",
+            ok=True,
+            output={},
+            latency_seconds=0.001,
+        )
+
+    executor = FakeToolExecutor({"lookup": lookup, "use_result": use_result})
+    deps = _deps(executor, ["lookup", "use_result"])
+
+    final_state = await PlanAndExecuteStrategy().run(task, state, deps)
+
+    assert final_state.status == "done"
+    assert received_id["id"] == "abc123"
+
+
+async def test_independent_steps_in_the_same_level_run_concurrently() -> None:
+    plan = ExecutionPlan(
+        plan_id="p1",
+        goal="investigate",
+        steps=[
+            PlanStep(step_id="a", description="a", kind="tool_call", tool_name="slow"),
+            PlanStep(step_id="b", description="b", kind="tool_call", tool_name="slow"),
+        ],
+    )
+    task = _task()
+    state = _state(task, plan)
+
+    async def slow(invocation: object) -> ToolResult:
+        import asyncio
+
+        await asyncio.sleep(0.2)
+        return ToolResult(
+            invocation_id=invocation.invocation_id,  # type: ignore[attr-defined]
+            tool_name="slow",
+            ok=True,
+            output={},
+            latency_seconds=0.2,
+        )
+
+    executor = FakeToolExecutor({"slow": slow})
+    deps = _deps(executor, ["slow"])
+
+    start = time.monotonic()
+    final_state = await PlanAndExecuteStrategy().run(task, state, deps)
+    elapsed = time.monotonic() - start
+
+    assert final_state.status == "done"
+    assert elapsed < 0.35
+
+
+async def test_failed_step_triggers_one_bounded_replan_that_succeeds() -> None:
+    first_plan: dict[str, Any] = {
+        "steps": [
+            {
+                "step_id": "s1",
+                "description": "try the flaky tool",
+                "kind": "tool_call",
+                "tool_name": "flaky_tool",
+            }
+        ]
+    }
+    second_plan = {
+        "steps": [
+            {
+                "step_id": "s1",
+                "description": "use the reliable tool instead",
+                "kind": "tool_call",
+                "tool_name": "reliable_tool",
+            }
+        ]
+    }
+
+    def _response(structured_output: dict[str, Any]) -> CompletionResponse:
+        return CompletionResponse(
+            text="",
+            structured_output=structured_output,
+            finish_reason="stop",
+            usage=TokenUsage(prompt_tokens=10, completion_tokens=5),
+            cost=CostEstimate(amount_usd=Decimal("0.001"), model_id="fake-model"),
+            latency_seconds=0.01,
+            model_id="fake-model",
+            provider_name="fake",
+        )
+
+    model = FakeModelProvider(responses=[_response(first_plan), _response(second_plan)])
+    task = _task()
+    state = _state(task, ExecutionPlan(plan_id="p1", goal=task.goal))
+
+    async def flaky(invocation: object) -> ToolResult:
+        return ToolResult(
+            invocation_id=invocation.invocation_id,  # type: ignore[attr-defined]
+            tool_name="flaky_tool",
+            ok=False,
+            error=ToolError(code="upstream_error", message="boom", retryable=True),
+            latency_seconds=0.001,
+        )
+
+    async def reliable(invocation: object) -> ToolResult:
+        return ToolResult(
+            invocation_id=invocation.invocation_id,  # type: ignore[attr-defined]
+            tool_name="reliable_tool",
+            ok=True,
+            output={"ok": True},
+            latency_seconds=0.001,
+        )
+
+    executor = FakeToolExecutor({"flaky_tool": flaky, "reliable_tool": reliable})
+    deps = _deps(executor, ["flaky_tool", "reliable_tool"], model=model)
+
+    final_state = await PlanAndExecuteStrategy().run(task, state, deps)
+
+    assert final_state.status == "done"
+    assert final_state.replan_rounds_used == 1
+    assert final_state.plan.steps[0].tool_name == "reliable_tool"
+
+
+async def test_resuming_a_partially_completed_plan_does_not_re_execute_done_steps() -> None:
+    plan = ExecutionPlan(
+        plan_id="p1",
+        goal="investigate",
+        steps=[
+            PlanStep(step_id="s1", description="a", kind="tool_call", tool_name="t", status="done"),
+            PlanStep(step_id="s2", description="b", kind="tool_call", tool_name="t"),
+        ],
+    )
+    task = _task()
+    state = _state(task, plan, step_results={"s1": {"already": "done"}})
+
+    executor = FakeToolExecutor()
+    deps = _deps(executor, ["t"])
+
+    final_state = await PlanAndExecuteStrategy().run(task, state, deps)
+
+    assert final_state.status == "done"
+    assert [inv.invocation_id for inv in executor.calls] == ["s2"]
+
+
+async def test_budget_exhaustion_before_any_step_halts_without_calling_tools() -> None:
+    plan = ExecutionPlan(
+        plan_id="p1",
+        goal="investigate",
+        steps=[PlanStep(step_id="s1", description="a", kind="tool_call", tool_name="t")],
+    )
+    task = _task(budget=_budget(max_steps=1))
+    exhausted_budget = task.budget.model_copy(update={"spent_steps": 1})
+    state = _state(task, plan, budget=exhausted_budget)
+
+    executor = FakeToolExecutor()
+    deps = _deps(executor, ["t"])
+
+    final_state = await PlanAndExecuteStrategy().run(task, state, deps)
+
+    assert final_state.status == "budget_exhausted"
+    assert executor.calls == []
+
+
+async def test_write_action_requiring_approval_halts_then_resumes_after_approval() -> None:
+    plan = ExecutionPlan(
+        plan_id="p1",
+        goal="investigate",
+        steps=[
+            PlanStep(step_id="s1", description="write", kind="tool_call", tool_name="write_action")
+        ],
+    )
+    task = _task()
+    state = _state(task, plan)
+
+    async def write_action(invocation: object) -> ToolResult:
+        if invocation.pre_approved:  # type: ignore[attr-defined]
+            return ToolResult(
+                invocation_id=invocation.invocation_id,  # type: ignore[attr-defined]
+                tool_name="write_action",
+                ok=True,
+                output={"wrote": True},
+                latency_seconds=0.001,
+            )
+        return ToolResult(
+            invocation_id=invocation.invocation_id,  # type: ignore[attr-defined]
+            tool_name="write_action",
+            ok=False,
+            error=ToolError(code="approval_required", message="needs approval", retryable=False),
+            latency_seconds=0.001,
+        )
+
+    executor = FakeToolExecutor({"write_action": write_action})
+    deps = _deps(executor, ["write_action"])
+
+    strategy = PlanAndExecuteStrategy()
+    halted_state = await strategy.run(task, state, deps)
+    assert halted_state.status == "awaiting_approval"
+    assert halted_state.plan.steps[0].status == "awaiting_approval"
+
+    approved_state = halted_state.model_copy(update={"status": "running"})
+    final_state = await strategy.run(task, approved_state, deps)
+
+    assert final_state.status == "done"
+    assert final_state.plan.steps[0].status == "done"
