@@ -14,8 +14,10 @@ from agentforge.core.models import (
     Budget,
     CompletionResponse,
     CostEstimate,
+    ExecutionEvent,
     ExecutionPlan,
     PlanStep,
+    StepBudget,
     StepDependency,
     TokenUsage,
     ToolError,
@@ -308,3 +310,195 @@ async def test_write_action_requiring_approval_halts_then_resumes_after_approval
 
     assert final_state.status == "done"
     assert final_state.plan.steps[0].status == "done"
+
+
+async def test_reject_step_fails_the_pending_step_without_invoking_the_tool() -> None:
+    plan = ExecutionPlan(
+        plan_id="p1",
+        goal="investigate",
+        steps=[
+            PlanStep(
+                step_id="s1",
+                description="write",
+                kind="tool_call",
+                tool_name="write_action",
+                status="awaiting_approval",
+            )
+        ],
+    )
+    task = _task()
+    state = _state(task, plan, status="awaiting_approval")
+
+    executor = FakeToolExecutor()
+    deps = _deps(executor, ["write_action"])
+
+    strategy = PlanAndExecuteStrategy()
+    final_state = await strategy.reject_step(task, state, deps)
+
+    assert final_state.status == "failed"
+    assert final_state.plan.steps[0].status == "failed"
+    assert executor.calls == []
+
+
+async def test_reject_step_is_a_no_op_when_nothing_is_pending() -> None:
+    plan = ExecutionPlan(
+        plan_id="p1",
+        goal="investigate",
+        steps=[PlanStep(step_id="s1", description="a", kind="tool_call", tool_name="t")],
+    )
+    task = _task()
+    state = _state(task, plan)
+    deps = _deps(FakeToolExecutor(), ["t"])
+
+    final_state = await PlanAndExecuteStrategy().reject_step(task, state, deps)
+
+    assert final_state is state
+
+
+class _FakeBudgetController:
+    """Phase 11 test double: records every `allocate`/`record_spend` call, and
+    triggers `should_stop` after a configurable number of DAG levels.
+    """
+
+    def __init__(
+        self,
+        *,
+        model_tier: str = "fake-tier",
+        retrieval_k: int = 7,
+        use_rerank: bool = True,
+        use_multi_hop: bool = True,
+        stop_after_levels: int | None = None,
+    ) -> None:
+        self._model_tier = model_tier
+        self._retrieval_k = retrieval_k
+        self._use_rerank = use_rerank
+        self._use_multi_hop = use_multi_hop
+        self._stop_after_levels = stop_after_levels
+        self._levels_seen = 0
+        self.allocate_calls: list[str] = []
+        self.record_spend_calls: list[str] = []
+
+    async def allocate(self, task: AgentTask, state: AgentState, step: PlanStep) -> StepBudget:
+        self.allocate_calls.append(step.step_id)
+        return StepBudget(
+            model_tier=self._model_tier,
+            retrieval_k=self._retrieval_k,
+            use_rerank=self._use_rerank,
+            use_multi_hop=self._use_multi_hop,
+            max_tokens=256,
+        )
+
+    async def record_spend(
+        self, task_id: str, step_id: str, usage: TokenUsage, cost_usd: float, seconds: float
+    ) -> None:
+        self.record_spend_calls.append(step_id)
+
+    async def should_verify(self, task: AgentTask, state: AgentState) -> bool:
+        return True
+
+    async def should_stop(self, task: AgentTask, state: AgentState) -> tuple[bool, str]:
+        self._levels_seen += 1
+        if self._stop_after_levels is not None and self._levels_seen >= self._stop_after_levels:
+            return True, "test budget controller requested an early stop"
+        return False, ""
+
+
+async def test_budget_controller_allocate_overrides_model_tier_and_records_spend() -> None:
+    plan = ExecutionPlan(
+        plan_id="p1",
+        goal="investigate",
+        steps=[PlanStep(step_id="s1", description="reason", kind="model_call")],
+    )
+    task = _task()
+    state = _state(task, plan)
+    model = FakeModelProvider()
+    controller = _FakeBudgetController()
+    deps = AgentDependencies(
+        model=model,
+        tool_catalog=FakeToolCatalog([]),
+        tool_executor=FakeToolExecutor(),
+        checkpoint_store=InMemoryCheckpointStore(),
+        budget_controller=controller,
+    )
+
+    final_state = await PlanAndExecuteStrategy().run(task, state, deps)
+
+    assert final_state.status == "done"
+    assert model.received_requests[0].model_id == "fake-tier"
+    assert controller.allocate_calls == ["s1"]
+    assert controller.record_spend_calls == ["s1"]
+
+
+async def test_budget_controller_merges_retrieval_depth_into_tool_arguments() -> None:
+    plan = ExecutionPlan(
+        plan_id="p1",
+        goal="investigate",
+        steps=[
+            PlanStep(
+                step_id="s1",
+                description="search",
+                kind="tool_call",
+                tool_name="knowledge_retrieval",
+                tool_arguments={"query": "what broke"},
+            )
+        ],
+    )
+    task = _task()
+    state = _state(task, plan)
+    executor = FakeToolExecutor()
+    catalog = FakeToolCatalog([make_tool_definition("knowledge_retrieval", tags=["retrieval"])])
+    deps = AgentDependencies(
+        model=FakeModelProvider(),
+        tool_catalog=catalog,
+        tool_executor=executor,
+        checkpoint_store=InMemoryCheckpointStore(),
+        budget_controller=_FakeBudgetController(
+            retrieval_k=9, use_rerank=True, use_multi_hop=False
+        ),
+    )
+
+    final_state = await PlanAndExecuteStrategy().run(task, state, deps)
+
+    assert final_state.status == "done"
+    [invocation] = executor.calls
+    assert invocation.arguments["query"] == "what broke"
+    assert invocation.arguments["k"] == 9
+    assert invocation.arguments["use_rerank"] is True
+    assert invocation.arguments["use_multi_hop"] is False
+
+
+async def test_budget_controller_should_stop_skips_remaining_steps_and_emits_early_stop() -> None:
+    plan = ExecutionPlan(
+        plan_id="p1",
+        goal="investigate",
+        steps=[
+            PlanStep(step_id="a", description="a", kind="tool_call", tool_name="t"),
+            PlanStep(step_id="b", description="b", kind="tool_call", tool_name="t"),
+        ],
+        dependencies=[StepDependency(step_id="b", depends_on_step_id="a")],
+    )
+    task = _task()
+    state = _state(task, plan)
+    executor = FakeToolExecutor()
+    controller = _FakeBudgetController(stop_after_levels=1)
+    events: list[ExecutionEvent] = []
+
+    async def on_event(event: ExecutionEvent) -> None:
+        events.append(event)
+
+    deps = AgentDependencies(
+        model=FakeModelProvider(),
+        tool_catalog=FakeToolCatalog([make_tool_definition("t")]),
+        tool_executor=executor,
+        checkpoint_store=InMemoryCheckpointStore(),
+        on_event=on_event,
+        budget_controller=controller,
+    )
+
+    final_state = await PlanAndExecuteStrategy().run(task, state, deps)
+
+    assert final_state.status == "done"
+    assert final_state.plan.steps[0].status == "done"
+    assert final_state.plan.steps[1].status == "skipped"
+    assert [inv.invocation_id for inv in executor.calls] == ["a"]
+    assert any(event.event_type == "early_stop" for event in events)

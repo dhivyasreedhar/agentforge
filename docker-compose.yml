@@ -11,9 +11,22 @@ services:
     environment:
       APP_ENV: local
       LOG_LEVEL: INFO
+      CORS_ALLOW_ORIGINS: '["http://localhost:3000"]'
     env_file:
       - path: .env
         required: false
+
+  frontend:
+    # Phase 12 dashboard — talks to `app` over HTTP using the same
+    # `API_AUTH_TOKEN` a human sets in `.env` for the `app` service.
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - app
 
   postgres:
     image: postgres:16.4-alpine

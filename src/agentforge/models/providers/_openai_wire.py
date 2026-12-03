@@ -6,9 +6,17 @@ the identical format for chat, streaming, structured output, and tool-call *requ
 OpenAI's docs, since no `OPENAI_API_KEY` was available this session).
 
 Two real, verified quirks baked in here rather than left to each caller to discover:
-- `max_tokens`, not `max_completion_tokens` — the latter is OpenAI's current
-  non-deprecated field, but a real local Ollama server silently ignored it; plain
-  `max_tokens` was verified honored by both the real docs and a real local call.
+- The max-output-tokens field name genuinely differs by deployment, confirmed live
+  against both: a real local Ollama server silently ignored `max_completion_tokens`
+  but honored plain `max_tokens`; the real hosted OpenAI API (confirmed live this
+  session against `gpt-5.4-mini`, once a real `OPENAI_API_KEY` existed) rejects
+  `max_tokens` outright with HTTP 400 ("Unsupported parameter... Use
+  'max_completion_tokens' instead") and requires `max_completion_tokens`. This is
+  real divergence between the two deployments, not one "OpenAI wire format" —
+  `build_request_body`'s `max_tokens_field` parameter lets each caller specify which
+  field name its real deployment actually needs; `local_openai_compatible.py` keeps
+  the original `"max_tokens"` default, `openai.py` passes `"max_completion_tokens"`
+  explicitly.
 - `stream_options: {include_usage: true}` is always sent on a streamed request, so the
   final chunk carries real usage (verified against a real local Ollama server).
 """
@@ -45,14 +53,18 @@ _FINISH_REASON_MAP: dict[str, FinishReason] = {
 
 
 def build_request_body(
-    request: CompletionRequest, *, model_id: str, stream: bool
+    request: CompletionRequest,
+    *,
+    model_id: str,
+    stream: bool,
+    max_tokens_field: str = "max_tokens",
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": model_id,
         "messages": [_message_to_wire(m) for m in request.messages],
     }
     if request.max_tokens is not None:
-        body["max_tokens"] = request.max_tokens
+        body[max_tokens_field] = request.max_tokens
     if request.temperature is not None:
         body["temperature"] = request.temperature
     if request.tools:

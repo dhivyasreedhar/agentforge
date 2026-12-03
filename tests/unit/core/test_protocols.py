@@ -31,6 +31,7 @@ from agentforge.core.models import (
     ModelCapabilities,
     PlanStep,
     RetrievalResult,
+    ScoringContext,
     StepBudget,
     TokenUsage,
     ToolDefinition,
@@ -225,7 +226,7 @@ class _FakeVerifier:
 
 
 class _FakeBudgetController:
-    async def allocate(self, task: AgentTask, step: PlanStep) -> StepBudget:
+    async def allocate(self, task: AgentTask, state: AgentState, step: PlanStep) -> StepBudget:
         return StepBudget(
             model_tier="cheap", retrieval_k=3, use_rerank=False, use_multi_hop=False, max_tokens=512
         )
@@ -235,9 +236,15 @@ class _FakeBudgetController:
     ) -> None:
         return None
 
+    async def should_verify(self, task: AgentTask, state: AgentState) -> bool:
+        return True
+
+    async def should_stop(self, task: AgentTask, state: AgentState) -> tuple[bool, str]:
+        return False, ""
+
 
 class _FakeEvaluationMetric:
-    def score(self, result: ExecutionResult, ground_truth: GoldenScenario) -> MetricResult:
+    def score(self, context: ScoringContext, ground_truth: GoldenScenario) -> MetricResult:
         return MetricResult(metric_name="exact_match", value=1.0, passed=True)
 
 
@@ -386,8 +393,23 @@ async def test_budget_controller_protocol_conformance() -> None:
         created_at=datetime.now(UTC),
     )
     step = PlanStep(step_id="s1", description="check traces", kind="tool_call")
-    step_budget = await controller.allocate(task, step)
+    plan = ExecutionPlan(plan_id="p1", goal="check traces", steps=[step])
+    state = AgentState(
+        task_id="t1",
+        status="running",
+        plan=plan,
+        budget=budget,
+        strategy="react",
+        model_id="fake-model",
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    step_budget = await controller.allocate(task, state, step)
     assert step_budget.model_tier == "cheap"
+    assert await controller.should_verify(task, state) is True
+    stop, reason = await controller.should_stop(task, state)
+    assert stop is False
+    assert reason == ""
 
 
 def test_evaluation_metric_protocol_conformance() -> None:
@@ -405,5 +427,6 @@ def test_evaluation_metric_protocol_conformance() -> None:
     result = ExecutionResult(
         task_id="t1", status="done", summary="root cause found", budget_spent=budget
     )
-    scored = metric.score(result, scenario)
+    context = ScoringContext(result=result)
+    scored = metric.score(context, scenario)
     assert scored.passed is True

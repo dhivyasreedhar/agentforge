@@ -38,7 +38,6 @@ from agentforge.core.models import (
     EvidenceReference,
     ExecutionEvent,
     ExecutionPlan,
-    ExecutionResult,
     GoldenScenario,
     MemoryQuery,
     MemoryRecord,
@@ -46,6 +45,7 @@ from agentforge.core.models import (
     ModelCapabilities,
     PlanStep,
     RetrievalResult,
+    ScoringContext,
     StepBudget,
     TokenUsage,
     ToolDefinition,
@@ -227,15 +227,33 @@ class Verifier(Protocol):
 
 @runtime_checkable
 class BudgetController(Protocol):
-    """Allocates and tracks budget across an agent task's plan steps. This is where
-    the project's original research contribution (adaptive budget-aware execution,
-    docs/RESEARCH_PLAN.md) lives, once implemented in Phase 11. The fixed-policy
+    """Allocates and tracks budget across an agent task's plan steps — the
+    project's original research contribution (adaptive budget-aware execution,
+    docs/RESEARCH_PLAN.md), implemented for real as of Phase 11:
+    `agentforge.evaluation.policies.{fixed.FixedCheapPolicy, fixed.
+    FixedExpensivePolicy, fixed.FixedEvenSplitPolicy, heuristic.
+    HeuristicAdaptivePolicy, learned.LearnedRoutingPolicy}`. The fixed-policy
     budget *enforcement* (is any dimension exhausted) that every strategy actually
-    uses today lives in `agentforge.agents.budget` instead — deliberately not this
-    Protocol, which is reserved for the adaptive allocation decision.
+    uses today lives in `agentforge.agents.budget` instead, unconditionally and
+    independently of any `BudgetController` — this is what keeps hard budgets
+    enforced regardless of what a routing decision below chooses.
+
+    `should_verify`/`should_stop` were added on arrival at Phase 11 — the original
+    Phase 0 sketch only had `allocate`/`record_spend`, which turned out to cover
+    only the per-step model-tier/retrieval-depth decision, not the two run-level
+    decisions ("is another verification pass worth its cost," "should execution
+    stop before the plan's remaining steps run") the research design also needs.
+    Growing a Phase 0 Protocol sketch on arrival at its real implementing phase has
+    precedent (`MemoryStore` in Phase 8, `CheckpointStore` in Phase 4).
     """
 
-    async def allocate(self, task: AgentTask, step: PlanStep) -> StepBudget: ...
+    async def allocate(self, task: AgentTask, state: AgentState, step: PlanStep) -> StepBudget:
+        """Takes `state`, not just `task`/`step`, because the heuristic and learned
+        policies' routing decision depends on `evaluation.features.compute_features`,
+        which itself needs the live `AgentState` (evidence gathered so far, prior
+        step failures, remaining budget) — not just the static original task.
+        """
+        ...
 
     async def record_spend(
         self,
@@ -246,11 +264,21 @@ class BudgetController(Protocol):
         seconds: float,
     ) -> None: ...
 
+    async def should_verify(self, task: AgentTask, state: AgentState) -> bool: ...
+
+    async def should_stop(self, task: AgentTask, state: AgentState) -> tuple[bool, str]:
+        """Returns `(stop, reason)` — `reason` is a concise, human-readable rationale
+        suitable for an `ExecutionEvent.summary`, never raw model chain-of-thought,
+        same convention as `Verifier.verify`'s `summary`.
+        """
+        ...
+
 
 @runtime_checkable
 class EvaluationMetric(Protocol):
     """Scores a completed agent task's result against a golden scenario's ground
-    truth.
+    truth. Real implementations (Phase 10): `agentforge.evaluation.metrics.
+    {AffectedServiceMatch, RootCauseKeywordMatch, Cost, Latency}`.
     """
 
-    def score(self, result: ExecutionResult, ground_truth: GoldenScenario) -> MetricResult: ...
+    def score(self, context: ScoringContext, ground_truth: GoldenScenario) -> MetricResult: ...

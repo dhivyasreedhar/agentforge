@@ -38,6 +38,7 @@ from agentforge.core.models import (
     PlanStep,
     StepDependency,
     ToolDefinition,
+    ToolError,
     ToolInvocation,
     ToolResult,
 )
@@ -120,7 +121,49 @@ class ReActStrategy:
                 return state
 
         messages = _reconstruct_messages(task, state)
+        return await self._loop(task, state, deps, tool_specs, messages)
 
+    async def reject_step(
+        self, task: AgentTask, state: AgentState, deps: AgentDependencies
+    ) -> AgentState:
+        """Mirrors `run`'s own pending-approval resolution, but synthesizes a human
+        denial (`ToolError(code="permission_denied")`) instead of re-invoking the
+        tool — reuses `_record_tool_result` exactly, so a rejected step is recorded
+        the same way any other failed tool call is: fed back to the model as the
+        tool turn's content, never halting the run (see module docstring).
+        """
+
+        pending = _pending_approval_step(state)
+        if pending is None:
+            return state
+
+        denied = ToolResult(
+            invocation_id=pending.step_id,
+            tool_name=pending.tool_name or "",
+            ok=False,
+            error=ToolError(
+                code="permission_denied", message="rejected by a human reviewer", retryable=False
+            ),
+            latency_seconds=0.0,
+        )
+        state, requires_approval = await self._record_tool_result(
+            task, state, deps, pending, denied
+        )
+        if requires_approval:
+            return state
+
+        tool_specs = [_tool_spec(d) for d in deps.tool_catalog.list_definitions()]
+        messages = _reconstruct_messages(task, state)
+        return await self._loop(task, state, deps, tool_specs, messages)
+
+    async def _loop(
+        self,
+        task: AgentTask,
+        state: AgentState,
+        deps: AgentDependencies,
+        tool_specs: list[ModelToolSpec],
+        messages: list[CompletionMessage],
+    ) -> AgentState:
         while True:
             dimension = exhausted_dimension(state.budget)
             if dimension is not None:

@@ -1,10 +1,13 @@
 """`OpenAIProvider` — a real OpenAI Chat Completions API client, built against
 OpenAI's current official docs (`developers.openai.com/api/reference/resources/chat`,
 the live redirect target of `platform.openai.com/docs/api-reference/chat/create` as of
-this writing). **Not exercised against the live API this session** — no
-`OPENAI_API_KEY` was configured in this environment; see `docs/progress-log.md`. Do
-not treat this adapter as verified-live until a real key-gated integration test has
-actually run and passed.
+this writing). Exercised live against the real API for the first time in Phase 11,
+once a real `OPENAI_API_KEY` existed (`gpt-5.4-mini`, via `agentforge models run`) —
+that live call surfaced a real bug this module's shared `_openai_wire.build_request_body`
+had baked in from an earlier, key-less phase: the real hosted API rejects `max_tokens`
+outright (HTTP 400, "Use 'max_completion_tokens' instead"), unlike local Ollama, which
+silently ignores `max_completion_tokens` but honors `max_tokens`. Fixed by passing
+`max_tokens_field="max_completion_tokens"` below — see `_openai_wire.py`'s docstring.
 """
 
 from __future__ import annotations
@@ -48,7 +51,12 @@ class OpenAIProvider:
         self._registry = registry
 
     async def complete(self, request: CompletionRequest) -> CompletionResponse:
-        body = build_request_body(request, model_id=request.model_id, stream=False)
+        body = build_request_body(
+            request,
+            model_id=request.model_id,
+            stream=False,
+            max_tokens_field="max_completion_tokens",
+        )
         start = time.monotonic()
         data = await post_completion(self._client, CHAT_COMPLETIONS_PATH, body)
         latency = time.monotonic() - start
@@ -61,7 +69,12 @@ class OpenAIProvider:
         )
 
     async def stream(self, request: CompletionRequest) -> AsyncIterator[CompletionChunk]:
-        body = build_request_body(request, model_id=request.model_id, stream=True)
+        body = build_request_body(
+            request,
+            model_id=request.model_id,
+            stream=True,
+            max_tokens_field="max_completion_tokens",
+        )
         async for raw_chunk in stream_completion(self._client, CHAT_COMPLETIONS_PATH, body):
             chunk = parse_stream_chunk(raw_chunk)
             if chunk is not None:

@@ -20,7 +20,7 @@ from agentforge.agents.orchestrator import AgentOrchestrator
 from agentforge.agents.runtime import AgentDependencies, OnEvent
 from agentforge.core.config import Settings, get_settings
 from agentforge.core.models import AgentState, AgentTask, ExecutionEvent, ExecutionResult
-from agentforge.core.protocols import CheckpointStore
+from agentforge.core.protocols import BudgetController, CheckpointStore
 from agentforge.integrations.github_common import build_github_client
 from agentforge.integrations.registry_setup import build_default_registry
 from agentforge.memory.factory import build_memory_manager
@@ -43,6 +43,7 @@ async def build_dependencies(
     *,
     on_event: OnEvent | None = None,
     scenario_id: str | None = None,
+    budget_controller: BudgetController | None = None,
 ) -> AsyncIterator[AgentDependencies]:
     """Wires real Phase 2 tools + Phase 3 model gateway + a `CheckpointStore`
     (`PostgresCheckpointStore` when `settings.database_url` is configured, else
@@ -105,6 +106,7 @@ async def build_dependencies(
                 checkpoint_store=checkpoint_store,
                 on_event=on_event,
                 memory=memory,
+                budget_controller=budget_controller,
             )
     finally:
         if postgres_store is not None:
@@ -127,8 +129,11 @@ async def run_agent_task(
     settings: Settings | None = None,
     on_event: OnEvent | None = None,
     scenario_id: str | None = None,
+    budget_controller: BudgetController | None = None,
 ) -> ExecutionResult:
-    async with build_dependencies(settings, on_event=on_event, scenario_id=scenario_id) as deps:
+    async with build_dependencies(
+        settings, on_event=on_event, scenario_id=scenario_id, budget_controller=budget_controller
+    ) as deps:
         orchestrator = AgentOrchestrator(deps)
         state = await orchestrator.start(task)
         return orchestrator.build_result(state)
@@ -150,6 +155,14 @@ async def approve_step(
         orchestrator = AgentOrchestrator(deps)
         state = await orchestrator.approve_step(task_id)
         return orchestrator.build_result(state)
+
+
+async def reject_step(
+    task_id: str, *, settings: Settings | None = None, on_event: OnEvent | None = None
+) -> AgentState:
+    async with build_dependencies(settings, on_event=on_event) as deps:
+        orchestrator = AgentOrchestrator(deps)
+        return await orchestrator.reject_step(task_id)
 
 
 async def cancel_agent_task(task_id: str, *, settings: Settings | None = None) -> AgentState:

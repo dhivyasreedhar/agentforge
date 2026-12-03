@@ -15,13 +15,14 @@ contribution — adaptive, budget-aware agent execution.
 
 ## 1. System architecture and data flow
 
-The system is organized around eleven subsystems with explicit, narrow boundaries. Each
+The system is organized around twelve subsystems with explicit, narrow boundaries. Each
 owns one responsibility and talks to its neighbors through typed interfaces (Section 2),
 not shared mutable state.
 
 ```mermaid
 flowchart TB
     subgraph Client
+        DASH[Dashboard - Next.js, Phase 12]
         API[API Layer - FastAPI]
     end
 
@@ -60,6 +61,7 @@ flowchart TB
         EVALH[Evaluation Harness]
     end
 
+    DASH --> API
     API --> ORCH
     ORCH --> PLAN
     ORCH --> BUDGET
@@ -90,6 +92,7 @@ flowchart TB
 
 | Subsystem | Owns | Does **not** own |
 |---|---|---|
+| Dashboard (Phase 12) | Browser UI for driving/observing runs: playground, live execution-graph view, tool/knowledge-base/retrieval/memory explorers, benchmark & cost views | Any business logic — purely a client of the API Layer's `/v1/*` surface, same contract a CLI or any other caller would use |
 | API Layer | HTTP surface: submit/inspect runs, stream progress, manage eval runs | Any business logic |
 | Orchestration Engine | Drives the DAG, owns checkpointing, retries, run lifecycle | Deciding *what* to do next (that's the Planner) |
 | Planner | Builds/revises the investigation DAG from a goal + accumulated evidence | Executing anything |
@@ -225,17 +228,24 @@ class EvaluationMetric(Protocol):
     def score(self, run: InvestigationRun, ground_truth: GoldenScenario) -> MetricResult: ...
 ```
 
-**Superseded by the real implementation, as of Phase 4 and Phase 8**: this section is
-the original Phase 0 design sketch, kept here as historical illustration rather than
-rewritten to track every later model exactly (it was already explicitly "illustrative,
-not final" before any of this existed). `Plan`/`PlanNode`/`InvestigationRun` were
-replaced outright by `ExecutionPlan`/`PlanStep`/`StepDependency`/`AgentTask`/
-`AgentState` in Phase 4 (DAG dependencies are now a first-class, separately-validatable
-edge list, not a per-node `depends_on` field); `SemanticFact` and the sketch
-`MemoryStore` above were replaced by one uniform `MemoryRecord`/`MemoryQuery` shape and
-a generic CRUD+query `MemoryStore` in Phase 8, covering all five memory kinds
-(working/session/episodic/semantic/procedural), not just episodic+semantic. The real,
-current shape of every model and protocol lives in `src/agentforge/core/{models,
+**Superseded by the real implementation, as of Phase 4, Phase 8, and Phase 11**: this
+section is the original Phase 0 design sketch, kept here as historical illustration
+rather than rewritten to track every later model exactly (it was already explicitly
+"illustrative, not final" before any of this existed). `Plan`/`PlanNode`/
+`InvestigationRun` were replaced outright by `ExecutionPlan`/`PlanStep`/
+`StepDependency`/`AgentTask`/`AgentState` in Phase 4 (DAG dependencies are now a
+first-class, separately-validatable edge list, not a per-node `depends_on` field);
+`SemanticFact` and the sketch `MemoryStore` above were replaced by one uniform
+`MemoryRecord`/`MemoryQuery` shape and a generic CRUD+query `MemoryStore` in Phase 8,
+covering all five memory kinds (working/session/episodic/semantic/procedural), not
+just episodic+semantic. `BudgetController` above shows only its original two methods
+(`allocate`/`record_spend`); the real Phase 11 Protocol adds `should_verify`/
+`should_stop`, and `allocate` itself takes `(task, state, step)` — the live
+`AgentState`, not just the sketch's `run`/`node` — since the heuristic and learned
+policies (`agentforge.evaluation.policies`) need evidence/failure state from the
+in-progress run to route, not just the static original task; `EvaluationMetric.score`
+above also predates Phase 10's real `ScoringContext` parameter. The real, current
+shape of every model and protocol lives in `src/agentforge/core/{models,
 protocols}.py` — read those directly rather than this sketch for anything that must be
 accurate today.
 
@@ -279,12 +289,18 @@ agentforge/
 │   │                      #   Phase 5 (fault injection itself lives in scenarios/, below,
 │   │                      #   never registered as a tool the agent can call)
 │   ├── scenarios/         # fault-injection harness + golden scenarios (GoldenScenario,
-│   │                      #   FaultInjector, run_scenario) — real as of Phase 5; depends
-│   │                      #   only on core, no cross-package exception needed
+│   │                      #   FaultInjector, run_scenario) — real as of Phase 5, depends
+│   │                      #   only on core; scenarios/harness.py (Phase 12) is a composition-
+│   │                      #   root exception shared by cli.py and api/v1/benchmarks.py
 │   ├── models/            # Model Gateway + provider adapters (frontier, open-weight)
 │   ├── observability/     # structured events, OTel self-instrumentation, streaming
 │   ├── evaluation/        # scoring/regression tracking over Phase 5's golden scenarios
-│   └── api/               # FastAPI app
+│   │                      #   (real as of Phase 10); evaluation/policies/ — real
+│   │                      #   BudgetController implementations (fixed/heuristic/
+│   │                      #   learned) — real as of Phase 11
+│   └── api/               # FastAPI app; api/v1/* (Phase 12) is a versioned,
+│                          #   API-key-authenticated composition-root exception
+│                          #   backing the dashboard — see Section 3
 ├── tests/                  # mirrors src/agentforge/*
 ├── docs/
 ├── configs/                # non-Python config data (prompt templates, eval scenarios) — empty until needed
@@ -331,6 +347,43 @@ The composition-root exception is a third, different kind: `agents/sdk.py` and
 classes across every subpackage, to wire a real end-to-end caller (mirroring `cli.py`'s
 existing role at the top level) — documented as the deliberate exception it is, not a
 silent breach of the no-cross-import rule.
+
+A fourth, Phase 11 exception: `evaluation.policies.{fixed,heuristic,learned}` import
+`models.capability_registry.ModelCapabilityRegistry` directly (a concrete class, not a
+`core.protocols` interface) to resolve a tier name (`"cheap"`/`"mid"`/`"capable"`) to a
+real `model_id`. This is deliberately the one place that resolution happens — `agents`
+itself never imports `agentforge.models`; a concrete `BudgetController` implementation
+resolves the tier *before* returning its `StepBudget`, so `StepBudget.model_tier` is
+already a real `model_id` string by the time `agents.strategies.plan_and_execute`
+reads it. `evaluation` depending on `models` directly (rather than through a
+`core.protocols` shape) is acceptable here because `evaluation` is itself an
+application-level package that composes real subsystems for scoring/experimentation,
+the same category `agents/sdk.py`'s composition-root exception already covers, not a
+new precedent for arbitrary cross-package imports.
+
+A fifth, Phase 12 exception, two more composition roots of the same kind as
+`agents/sdk.py` and `cli.py`:
+
+- **`scenarios/harness.py`**: `scenarios/runner.py`'s own docstring reserves "the
+  actual tool-calling composition" for the project's composition root; before Phase
+  12 that meant `cli.py` alone. `cli.py`'s `_cmd_scenarios_run`/
+  `_cmd_evaluate_run_scenarios` inlined ~150 lines building live Jaeger/Prometheus/
+  OpenSearch/OFREP `httpx` clients, a `FaultInjector`, and `agents.sdk` wiring — logic
+  the new `/v1/benchmarks` route needed too. `scenarios/harness.py`'s
+  `run_golden_scenario`/`score_scenario_run` extract that composition into one shared,
+  importable place; `cli.py` was rewritten to call it rather than duplicating it.
+- **`api/v1/*`**: each router (`agent_tasks`, `retrieval`, `data_sources`, `memory`,
+  `tools`, `benchmarks`, `evaluations`, `models`) is a thin HTTP wrapper over real
+  functions in `agents.sdk`, `memory.factory`, `tools.registry`/`executor`,
+  `retrieval.factory`, `evaluation.regression_store`, `scenarios.harness`, and
+  `models.capability_registry` — the same composition-root role `cli.py` plays for
+  the command line, now for the Phase 12 dashboard.
+
+Both are independent composition roots, not one depending on the other: `api/v1/
+agent_tasks.py` duplicates (rather than imports) `cli.py`'s private "run in the
+background, optionally publish every event to Redis" wiring, since reaching into
+`cli.py`'s private helpers from `api` would make the CLI a dependency of the API
+server, which is exactly backwards.
 
 ## 4. Storage responsibilities and database choices
 
@@ -447,9 +500,20 @@ never papered over.
   configuration, never committed, never logged. The cost/token ledger records *amounts*,
   not prompt/response content, so it can't leak secrets that happened to appear in a model
   call.
-- **Multi-tenancy / auth**: explicitly **not** built yet. This is a solo-engineer system
-  with a single caller today; adding API-key or user-scoped auth to the FastAPI layer is
-  deferred until there is an actual second caller, rather than built speculatively.
+- **Auth (Phase 12)**: a single static API key (`Settings.api_auth_token: SecretStr |
+  None`), checked by `api/auth.py::require_api_key` against the `Authorization: Bearer
+  <token>` header on every `/v1/*` route (including read-only ones — this surface
+  exposes memory/evaluation/retrieval data, not just state-changing actions). Fails
+  closed: an unconfigured token means every `/v1/*` route returns 503, never a silent
+  "no auth required" fallback. No user database, no JWT/session/login system — this
+  stays a solo-engineer/single-dashboard system, just no longer an *unauthenticated*
+  one. `/` and `/health` stay open, matching their pre-Phase-12 behavior. The versioned
+  SSE route (`GET /v1/agent-tasks/{task_id}/events/stream`) is gated by the same
+  dependency as every other `/v1/*` route, closing the gap the earlier unversioned
+  Phase 9 SSE route left open (anyone who could reach the API and knew a `task_id`
+  could subscribe unauthenticated). Multi-tenancy (user-scoped data, per-tenant auth)
+  is still not built — this is one shared API key for one operator, not a multi-user
+  system — revisit if that changes.
 
 ## 9. Testing strategy
 

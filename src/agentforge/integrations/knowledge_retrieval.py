@@ -10,6 +10,7 @@ from typing import Any
 
 from agentforge.core.config import Settings
 from agentforge.core.models import ToolDefinition, ToolPermission
+from agentforge.core.protocols import Retriever
 from agentforge.ingestion.embedding.qdrant_schema import get_async_qdrant_client
 from agentforge.retrieval.factory import RetrievalStack, build_retrieval_stack
 from agentforge.tools.adapters.python_function import build_python_function_tool
@@ -27,9 +28,25 @@ def build_knowledge_retrieval_tool(settings: Settings) -> tuple[ToolDefinition, 
             stack_holder["stack"] = stack
         return stack
 
-    async def knowledge_retrieval(query: str, k: int = 5) -> dict[str, Any]:
+    async def knowledge_retrieval(
+        query: str, k: int = 5, use_rerank: bool = False, use_multi_hop: bool = False
+    ) -> dict[str, Any]:
+        """`use_rerank`/`use_multi_hop` (Phase 11) select a deeper retriever than
+        the default plain hybrid search — this is the real knob
+        `evaluation.policies`' adaptive retrieval-depth decision controls (see
+        `agents.strategies.plan_and_execute._run_step`). Both default `False` so a
+        model-driven call with neither argument reproduces pre-Phase-11 behavior
+        exactly.
+        """
         stack = await _get_stack()
-        results = await stack.hybrid.retrieve(query, k)
+        retriever: Retriever
+        if use_multi_hop:
+            retriever = stack.multi_hop
+        elif use_rerank:
+            retriever = stack.reranked
+        else:
+            retriever = stack.hybrid
+        results = await retriever.retrieve(query, k)
         return {"results": [r.model_dump(mode="json") for r in results]}
 
     return build_python_function_tool(

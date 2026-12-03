@@ -6,7 +6,9 @@ real flag from the pinned OTel Demo checkout's `src/flagd/demo.flagd.json` (tag
 root cause — it's the only text handed to the investigation agent (see
 `agents.workflows.build_incident_investigation_task`); `expected_root_cause` is
 ground truth compared against the agent's own `IncidentReport` afterward, not fed
-into its prompt.
+into its prompt. `root_cause_keywords` (Phase 10) is the deterministic scoring
+vocabulary `evaluation.metrics.RootCauseKeywordMatch` checks a report's
+observations/remediation against.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ LATENCY_IMAGE_SLOW_LOAD = GoldenScenario(
     # — no "on" variant exists at all, unlike every other scenario's flag.
     flag_variant="10sec",
     expected_service="frontend",
+    root_cause_keywords=["imageSlowLoad", "delay", "image"],
     symptom=(
         "Users are reporting that product images on the storefront take a very long time to appear."
     ),
@@ -34,7 +37,14 @@ FAILED_REQUESTS_CART_FAILURE = GoldenScenario(
     scenario_id="failed-requests-cart-failure",
     category="failed_requests",
     injected_fault="cartFailure",
+    # Confirmed live (Phase 10): this flag's variants are percentage-valued
+    # ({"10%","25%","50%","75%","90%","100%","off"}) — no "on" variant exists,
+    # the same class of mismatch Phase 5 already found and fixed for
+    # imageSlowLoad. "100%" makes the fault reliably observable within an
+    # investigation's budget rather than only intermittently triggering.
+    flag_variant="100%",
     expected_service="cart",
+    root_cause_keywords=["cartFailure", "cart", "fail"],
     symptom="Shoppers report that adding items to their cart intermittently fails.",
     expected_root_cause=(
         "The cartFailure feature flag is enabled, causing the cart service to fail "
@@ -47,6 +57,7 @@ RESOURCE_PRESSURE_AD_HIGH_CPU = GoldenScenario(
     category="resource_pressure",
     injected_fault="adHighCpu",
     expected_service="ad",
+    root_cause_keywords=["adHighCpu", "cpu"],
     symptom="The ad service's CPU usage has spiked and stayed abnormally high.",
     expected_root_cause=(
         "The adHighCpu feature flag is enabled, triggering sustained high CPU load "
@@ -59,6 +70,7 @@ CONFIGURATION_ERROR_PRODUCT_CATALOG_FAILURE = GoldenScenario(
     category="configuration_error",
     injected_fault="productCatalogFailure",
     expected_service="product-catalog",
+    root_cause_keywords=["productCatalogFailure", "targeting", "product_id"],
     symptom="One specific product page is reliably failing to load, while others load fine.",
     expected_root_cause=(
         "The productCatalogFailure feature flag's targeting rule is configured to "
@@ -71,6 +83,7 @@ DEPENDENCY_FAILURE_PAYMENT_UNREACHABLE = GoldenScenario(
     category="dependency_failure",
     injected_fault="paymentUnreachable",
     expected_service="payment",
+    root_cause_keywords=["paymentUnreachable", "payment", "unreachable"],
     symptom="Checkout is failing for every customer at the final payment step.",
     expected_root_cause=(
         "The paymentUnreachable feature flag is enabled, making the payment service "

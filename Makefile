@@ -1,4 +1,4 @@
-.PHONY: install lint format typecheck test check run cli compose-up compose-down precommit-install otel-demo-up otel-demo-down otel-demo-status
+.PHONY: install lint format typecheck test check run cli compose-up compose-down precommit-install otel-demo-up otel-demo-down otel-demo-status frontend-install run-frontend frontend-lint frontend-test frontend-build
 
 install:
 	uv sync
@@ -43,3 +43,18 @@ otel-demo-down:
 
 otel-demo-status:
 	./scripts/otel_demo.sh status
+
+frontend-install:
+	cd frontend && npm install
+
+run-frontend:
+	cd frontend && npm run dev
+
+frontend-lint:
+	cd frontend && npm run lint
+
+frontend-test:
+	cd frontend && npm test
+
+frontend-build:
+	cd frontend && npm run build

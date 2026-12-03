@@ -19,6 +19,12 @@ from agentforge.core.models import ModelCapabilities, RoutingPolicy
 class ModelRegistryConfig(BaseModel):
     models: list[ModelCapabilities]
     routes: list[RoutingPolicy] = Field(default_factory=list)
+    tiers: dict[str, str] = Field(default_factory=dict)
+    """Phase 11: tier name (`"cheap"`/`"mid"`/`"capable"`) -> a real `model_id` above.
+    The model-tier axis `evaluation.policies.BudgetController` implementations
+    resolve against, so routing decisions name a tier rather than a hardcoded
+    model_id.
+    """
 
 
 def load_model_registry_config(path: Path) -> ModelRegistryConfig:

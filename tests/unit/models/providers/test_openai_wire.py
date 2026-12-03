@@ -26,23 +26,41 @@ def test_build_request_body_includes_core_fields() -> None:
         max_tokens=10,
         temperature=0.5,
     )
-    body = build_request_body(request, model_id="gpt-6.2-astra", stream=False)
-    assert body["model"] == "gpt-6.2-astra"
+    body = build_request_body(request, model_id="gpt-5.4-mini", stream=False)
+    assert body["model"] == "gpt-5.4-mini"
     assert body["messages"] == [{"role": "user", "content": "hi"}]
     assert body["max_tokens"] == 10
     assert body["temperature"] == 0.5
     assert "stream" not in body
 
 
-def test_build_request_body_uses_max_tokens_not_max_completion_tokens() -> None:
-    """Verified live: a real local Ollama server silently ignores
-    max_completion_tokens but honors max_tokens.
+def test_build_request_body_default_max_tokens_field_is_max_tokens() -> None:
+    """`max_tokens_field` defaults to plain `max_tokens` — verified live, a real
+    local Ollama server silently ignores `max_completion_tokens` but honors
+    `max_tokens`. `local_openai_compatible.py` relies on this default unchanged;
+    real hosted OpenAI diverges and must pass `max_tokens_field="max_completion_tokens"`
+    explicitly (see `test_build_request_body_honors_max_tokens_field_override` below
+    and `openai.py`).
     """
 
     request = CompletionRequest(messages=[], model_id="m", max_tokens=5)
     body = build_request_body(request, model_id="m", stream=False)
     assert body["max_tokens"] == 5
     assert "max_completion_tokens" not in body
+
+
+def test_build_request_body_honors_max_tokens_field_override() -> None:
+    """Real hosted OpenAI (confirmed live against `gpt-5.4-mini`) rejects
+    `max_tokens` with HTTP 400 and requires `max_completion_tokens` instead —
+    `openai.py` passes this override explicitly.
+    """
+
+    request = CompletionRequest(messages=[], model_id="m", max_tokens=5)
+    body = build_request_body(
+        request, model_id="m", stream=False, max_tokens_field="max_completion_tokens"
+    )
+    assert body["max_completion_tokens"] == 5
+    assert "max_tokens" not in body
 
 
 def test_build_request_body_sets_stream_options_include_usage_when_streaming() -> None:

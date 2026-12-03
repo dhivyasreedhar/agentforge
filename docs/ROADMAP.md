@@ -67,9 +67,10 @@ changes.
 | 6 | Document processing & chunking | **Done** |
 | 7 | Embeddings & hybrid RAG | **Done** |
 | 8 | Memory & context management | **Done** |
-| 9 | Observability | Not started |
-| 10 | Evaluation harness (scoring/regression over Phase 5's scenarios) | Not started |
-| 11 | Adaptive budget-aware execution (research contribution) | Not started |
+| 9 | Observability | **Done** |
+| 10 | Evaluation harness (scoring/regression over Phase 5's scenarios) | **Done** |
+| 11 | Adaptive budget-aware execution (research contribution) | Implementation done; empirical comparison not yet run |
+| 12 | Polished application & observability dashboard | Backend done, `make check` clean, live-verified; frontend built, `npm run build`/`lint`/`test` clean |
 
 ---
 
@@ -561,7 +562,11 @@ alone.
 
 **Exit criteria**: a client connected before a task starts sees step-level events live,
 in order; replaying a completed task from stored events alone reproduces the same
-timeline shown live.
+timeline shown live. **Met, verified live** (see `docs/OBSERVABILITY.md`): a real
+`httpx` SSE client connected before task start received both of a real ReAct run's
+events, live and in order, from a real `uvicorn`-served `GET
+/tasks/{task_id}/events/stream`; `agentforge agent replay <task_id>` reconstructed the
+identical timeline from the checkpointed event log alone, with Redis never involved.
 
 **Infra introduced**: Redis pub/sub — the first real use of Redis in this project; no
 earlier phase under the current numbering introduced it (the original sketch assumed an
@@ -583,7 +588,18 @@ fault-injection mechanism.
 
 **Exit criteria**: running the full scenario set produces a scored report with real
 numbers, stored for future regression comparison — no number in that report is
-asserted before this phase actually runs it.
+asserted before this phase actually runs it. **Met, verified live**: `agentforge
+evaluate run-scenarios --model-id llama3.2:3b` ran the full 5-scenario batch against
+real OTel Demo infra end to end without crashing (a per-scenario `AgentForgeError`/
+`TimeoutError` guard was added so one scenario's known failure mode doesn't lose the
+rest of the batch's results) and produced real scored `MetricResult`s for every
+scenario. The honest result of that real run: 0 of 5 scenarios succeeded with
+`llama3.2:3b` alone — two hit the already-documented planner-reliability issue (an
+unresolvable `tool_name`), two completed but scored `affected_service_match=0.0`, and
+one hit a `TimeoutError` during planning. This is consistent with, not a new instance
+of, the `llama3.2:3b` limitations already documented in `docs/OTEL_DEMO.md` — reported
+here plainly rather than retried until a cleaner number appeared. A real hosted-tier
+comparison run is what Phase 11's experiment sweep below actually needs.
 
 **Infra introduced**: none new.
 
@@ -595,9 +611,71 @@ plan steps based on estimated step value and remaining budget, choosing model ti
 (Phase 3's gateway) and retrieval depth (Phase 7's hybrid retrieval) accordingly. Full
 experimental design in `RESEARCH_PLAN.md`.
 
+**Status**: implementation complete, unit-tested, `make check` clean; the real empirical
+comparison has **not** run yet. `core.protocols.BudgetController` gained `should_verify`/
+`should_stop` alongside `allocate`/`record_spend` (and `allocate` itself gained a `state`
+parameter beyond the original `task`/`step`, since the heuristic/learned policies need
+live evidence/failure state to decide, not just the static task); `agents.strategies.
+plan_and_execute`/`planner_executor_verifier` call these hooks additively (`deps.
+budget_controller=None` reproduces every pre-Phase-11 behavior exactly — itself one of
+the research design's baselines). Three real policy families exist:
+`evaluation.policies.fixed.{FixedCheapPolicy, FixedExpensivePolicy, FixedEvenSplitPolicy}`
+(family 1, the static baselines — `FixedExpensivePolicy` is the frontier-model baseline),
+`evaluation.policies.heuristic.HeuristicAdaptivePolicy` (family 2, with the four
+requested ablation axes as constructor flags), and `evaluation.policies.learned.
+LearnedRoutingPolicy` (family 3, scikit-learn logistic regression + isotonic
+calibration, with an explicit `MIN_TRAINING_EXAMPLES` honesty check — given only 5
+golden scenarios total, this is expected to degrade to the heuristic's own decisions in
+practice, not a bug). `configs/models/registry.yaml` gained a real `tiers:` map (`cheap:
+llama3.2:3b`, `mid: claude-haiku-5-5`, `capable: claude-opus-5-5`) and fixed a pre-existing
+fictional placeholder model id (`gpt-6.2-astra` → `gpt-5.4-mini`) and incorrect
+`claude-haiku-5-5` pricing, both found and corrected while wiring this phase.
+`scripts/run_research_experiments.py` (dry-run by default; `--execute` makes real,
+billed hosted-tier API calls) and `scripts/analyze_research_experiments.py` (bootstrap
+CIs only where `n` supports them, Pareto frontier, paired per-scenario deltas, ablation
+deltas, plots, `REPORT.md`) exist and were smoke-tested against synthetic data, but
+have not yet been run against real infra for the actual research comparison.
+
 **Exit criteria**: an empirical comparison, using Phase 10's harness, of adaptive budget
 allocation against the fixed-budget baselines defined in `RESEARCH_PLAN.md`, on accuracy-
 per-dollar and accuracy-per-second — reported as whatever the numbers actually say,
-including a null or negative result if that's what happens.
+including a null or negative result if that's what happens. **Not yet met** — pending an
+explicit go-ahead to spend real money on the hosted-tier sweep; see
+`docs/RESEARCH_RESULTS.md` (not yet written) once that run happens.
 
-**Infra introduced**: none new.
+**Infra introduced**: none new (hosted OpenAI/Anthropic API usage was already configured
+for this session, not newly introduced by this phase).
+
+
+### Phase 12 — Polished application & observability dashboard
+
+**Scope**: a versioned FastAPI surface (`/v1/*`) over the existing engine, retrieval,
+memory, tools, and evaluation subsystems — agent-task lifecycle (create, status,
+events, cancel, approve, reject), event streaming, retrieval query, data-source
+management, memory inspection, tool registry/invocation, benchmark execution, and
+evaluation results — gated by a single static API-key auth mechanism (fails closed
+with 503 if unconfigured, rather than opening up). A Next.js/TypeScript dashboard
+covering 10 page concepts across 9 routes: an overview, an agent playground, a live
+execution-graph view (React Flow, DAG colored by step status, live via SSE),
+approval UI for `awaiting_approval` steps, a tool registry/invocation inspector, a
+knowledge-base/data-source explorer, a retrieval-debugging page (side-by-side
+strategy scores), a memory explorer, incident-investigation report rendering, and a
+benchmark/model-usage/cost page. Docker Compose + Makefile wiring for both.
+
+**Exit criteria**: `make check` clean for the backend; `npm run build`/`lint`/`test`
+clean for the frontend; live verification against the real running
+Postgres/Redis/Qdrant infra and a real local model, not simulated. **Met, verified
+live**: every `/v1/*` route confirmed returning real (non-mocked) data via direct
+`curl` checks; the frontend's SSR output confirmed correct (loading/error states
+render, not a crash); a real incident-investigation task run through the new API
+against real local `llama3.2:3b` surfaced a real, previously-unknown engine bug (see
+`docs/progress-log.md`'s Phase 12 entry) — found and fixed during this live pass,
+not left unaddressed. **Not met as a true visual walkthrough**: the planned
+click-through of the rendered dashboard in a real browser did not happen (the Chrome
+browser extension used for that was not connected in this environment) — stated
+plainly rather than implied equivalent to the curl/SSR/test-based verification
+actually performed.
+
+**Infra introduced**: a Node 20+/Next.js toolchain (`frontend/`) and a new
+`frontend` Docker Compose service; no new backend infra (reuses the existing
+Postgres/Redis/Qdrant already introduced by earlier phases).

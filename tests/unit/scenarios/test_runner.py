@@ -13,7 +13,15 @@ from agentforge.scenarios.fault_injector import FaultInjector
 from agentforge.scenarios.runner import run_scenario
 
 _FLAGD_CONFIG = {
-    "flags": {"cartFailure": {"defaultVariant": "off", "variants": {"off": 0, "on": 1}}}
+    "flags": {
+        "cartFailure": {
+            "defaultVariant": "off",
+            # Mirrors this flag's real variant set (percentage-valued, no "on") —
+            # confirmed live against flagd in Phase 10; `FAILED_REQUESTS_CART_FAILURE`
+            # requests "100%", not "on".
+            "variants": {"off": 0, "100%": 1},
+        }
+    }
 }
 
 
@@ -63,10 +71,10 @@ async def test_run_scenario_activates_investigates_and_restores(tmp_path: Path) 
     )
 
     assert result == "investigated"
-    assert seen_variant_during_investigation["variant"] == "on"
+    assert seen_variant_during_investigation["variant"] == "100%"
     assert record.restoration_status == "restored"
     assert record.baseline_telemetry == {"variant": "off"}
-    assert record.observed_telemetry == {"variant": "on"}
+    assert record.observed_telemetry == {"variant": "100%"}
     assert json.loads(config_path.read_text())["flags"]["cartFailure"]["defaultVariant"] == "off"
 
     logged = [json.loads(line) for line in log_path.read_text().splitlines()]

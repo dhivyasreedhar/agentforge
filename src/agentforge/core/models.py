@@ -359,6 +359,7 @@ ExecutionEventType = Literal[
     "approval_denied",
     "verification_completed",
     "budget_exhausted",
+    "early_stop",
     "task_completed",
     "task_failed",
     "task_cancelled",
@@ -619,6 +620,14 @@ class GoldenScenario(BaseModel):
     """
     expected_service: str
     expected_root_cause: str
+    root_cause_keywords: list[str] = Field(default_factory=list)
+    """Phase 10's `RootCauseKeywordMatch` metric scoring vocabulary: explicit,
+    human-authored terms that should appear in a *correct* report's observations or
+    remediation. Stated directly here rather than parsed out of
+    `expected_root_cause` with NLP — deterministic scoring needs ground truth that
+    is asserted, not inferred, the same posture this project already takes
+    everywhere else (e.g. `flag_variant` above).
+    """
     symptom: str
     """What an operator would observe, phrased without naming the injected fault or
     root cause — the actual goal text handed to a blind investigation (see
@@ -663,6 +672,26 @@ class MetricResult(BaseModel):
     metric_name: str
     value: float
     passed: bool | None = None
+
+
+class ScoringContext(BaseModel):
+    """Everything a Phase 10 `EvaluationMetric` needs about one completed run —
+    `EvaluationMetric.score`'s original Phase 0 sketch took just `ExecutionResult`,
+    which turns out too narrow once actually implemented (same lesson Phase 8's
+    `MemoryStore` and Phase 11's `BudgetController` each already taught about their
+    own Phase 0 sketches): accuracy scoring needs the structured `IncidentReport`
+    (not part of `ExecutionResult` — it's a tool-call output specific to the
+    incident-investigation workflow, not every workflow), and latency needs the
+    real event timestamps, not an estimate.
+    """
+
+    result: ExecutionResult
+    events: list[ExecutionEvent] = Field(default_factory=list)
+    report: IncidentReport | None = None
+    """`None` when the run never produced one — e.g. it failed or hit budget
+    exhaustion before `generate_incident_report` was called, or the task wasn't an
+    incident investigation at all.
+    """
 
 
 DocumentType = Literal["markdown", "html", "source_code", "log_dataset", "tabular", "text"]

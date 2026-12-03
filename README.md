@@ -5,9 +5,9 @@ agents. Its reference application is autonomous engineering-incident investigati
 against the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo).
 Its original research contribution is **adaptive, budget-aware agent execution**.
 
-**Status: Phases 0–8 done** — Phases 9, 10, 11 not started (see
-`docs/ROADMAP.md` for the current phase table and why the numbering isn't sequential
-by name). A real multi-step agent loop exists (Phase 4): three interchangeable
+**Status: Phases 0–10 and 12 done** — Phase 11's implementation is done but its
+empirical comparison hasn't been run yet (see `docs/ROADMAP.md` for the current
+phase table and why the numbering isn't sequential by name). A real multi-step agent loop exists (Phase 4): three interchangeable
 execution strategies, DAG planning with explicit dependencies, budgets, Postgres
 checkpointing/resume, human approval for writes, and a CLI/SDK — plus a standalone
 memory subsystem (Phase 8): five memory kinds with provenance/confidence/versioning, an
@@ -53,6 +53,9 @@ cp .env.example .env   # optional — every setting has a default
 | `make cli ARGS="version"` | run the CLI, e.g. `make cli ARGS="healthcheck"` |
 | `make precommit-install` | install git pre-commit hooks |
 | `make compose-up` / `make compose-down` | start/stop optional local infra (Postgres/Qdrant/Redis) |
+| `make frontend-install` | `npm install` in `frontend/` |
+| `make run-frontend` | run the dashboard locally with `next dev` |
+| `make frontend-lint` / `make frontend-test` / `make frontend-build` | ESLint / Vitest smoke tests / production build |
 
 Equivalently, without `make`: `uv run pytest`, `uv run mypy src`,
 `uv run agentforge version`, `uv run uvicorn agentforge.api.app:app --reload`, etc.
@@ -164,7 +167,14 @@ uv run agentforge agent run --goal "..." --model-id llama3.2:3b --strategy react
 uv run agentforge agent run-workflow docs-investigation --question "..." --model-id llama3.2:3b
 uv run agentforge agent status <task_id>
 uv run agentforge agent resume <task_id>
+uv run agentforge agent events <task_id>   # raw ExecutionEvent log, Phase 4
+uv run agentforge agent replay <task_id>   # same log, rendered as a timeline, Phase 9
 ```
+
+`--budget-policy {none,fixed-cheap,fixed-expensive,fixed-even,heuristic,learned}`
+(Phase 11, default `none`) selects an adaptive `BudgetController` for `agent run`/
+`agent run-workflow` — `none` reproduces every strategy's pre-Phase-11 behavior
+exactly. See `docs/RESEARCH_PLAN.md`.
 
 Verified live against real local infra (Postgres checkpointing, Qdrant-backed
 `knowledge_retrieval`, local Ollama `llama3.2:3b`): a task runs to a clean terminal
@@ -273,6 +283,50 @@ uv run agentforge agent run-workflow incident --symptom "..." --model-id llama3.
 See `docs/OTEL_DEMO.md` for the full writeup, including real resource usage and
 end-to-end investigation results.
 
+## Observability (Phase 9)
+
+Real-time streaming of every checkpointed `ExecutionEvent` via Redis pub/sub (one
+channel per `task_id`), an SSE endpoint for live clients, and a run-replay command
+that reconstructs a task's timeline from the checkpointed event log alone — no Redis
+involved in replay.
+
+```bash
+make compose-up
+export REDIS_URL=redis://localhost:6379/0
+curl -N localhost:8000/tasks/<task_id>/events/stream   # SSE, while a task is running
+uv run agentforge agent replay <task_id>
+```
+
+See `docs/OBSERVABILITY.md` for live-verified results and known limitations (no
+buffering for late subscribers, no SSE auth).
+
+## Evaluation harness (Phase 10) & adaptive budget-aware execution (Phase 11)
+
+Deterministic, never-LLM-judged scoring (`AffectedServiceMatch`,
+`RootCauseKeywordMatch`, `Cost`, `Latency`) over Phase 5's 5 golden scenarios, with
+Postgres regression tracking. Phase 11 — this project's primary research
+contribution — gives the `BudgetController` interface (declared since Phase 0) a real
+implementation: three policy families (static fixed baselines, a rule-based adaptive
+heuristic with four independently-ablatable decisions, and a scikit-learn
+logistic-regression-plus-isotonic-calibration learned policy) that route each plan
+step's model tier and retrieval depth, decide whether verification is worth its cost,
+and decide when to stop early — all additive and optional (`--budget-policy none`,
+the default, reproduces every strategy's exact pre-Phase-11 behavior).
+
+```bash
+make compose-up
+export DATABASE_URL=postgresql://agentforge:agentforge@localhost:5434/agentforge
+uv run agentforge evaluate run-scenarios --model-id llama3.2:3b
+uv run agentforge agent run --goal "..." --model-id llama3.2:3b --budget-policy heuristic
+uv run python scripts/run_research_experiments.py              # dry run: prints the plan only
+uv run python scripts/run_research_experiments.py --execute     # real, billed hosted-tier calls
+uv run python scripts/analyze_research_experiments.py experiments/<run_id>/raw_results.jsonl
+```
+
+Full experimental design, evaluation-set composition, and honesty commitments in
+`docs/RESEARCH_PLAN.md`; real results in `docs/RESEARCH_RESULTS.md` once the sweep
+has actually run.
+
 ## API
 
 ```bash
@@ -283,15 +337,65 @@ curl localhost:8000/health
 
 `/health` reports `"not_configured"` for any of Postgres/Qdrant/Redis you haven't set
 a URL for, `"ok"`/`"unreachable"` for ones you have — see `.env.example`. Qdrant is
-genuinely used (Phase 7's `kb` commands) and Postgres is genuinely used (Phase 2's
-`postgres_query` tool, via `agentforge tools run postgres_list_tables`), though neither
-is queried by the `/health` endpoint's own code path yet; Redis remains unqueried by any
-code so far.
+genuinely used (Phase 7's `kb` commands), Postgres is genuinely used (Phase 2's
+`postgres_query` tool, via `agentforge tools run postgres_list_tables`), and Redis is
+genuinely used (Phase 9's event streaming) — though none of the three is queried by
+the `/health` endpoint's own code path itself yet.
+
+`/` and `/health` stay open; every `/v1/*` route (agent tasks, retrieval, data
+sources, memory, tools, benchmarks, evaluations, models — see Phase 12 below) requires
+`Authorization: Bearer <API_AUTH_TOKEN>`:
+
+```bash
+export API_AUTH_TOKEN=change-me
+make run
+curl -H "Authorization: Bearer change-me" localhost:8000/v1/models
+```
+
+An unconfigured `API_AUTH_TOKEN` makes every `/v1/*` route return `503`, never a
+silent unauthenticated fallback.
+
+## Dashboard (Phase 12)
+
+A FastAPI `/v1/*` surface (`src/agentforge/api/v1/`) plus a Next.js/TypeScript
+frontend (`frontend/`) for driving and observing agent runs without the CLI: an agent
+playground, a live execution-graph view (React Flow, via SSE), a tool/knowledge-base/
+retrieval/memory explorer, and benchmark/model-cost views — all backed by the real
+functions documented above, never mocked or hardcoded data.
+
+```bash
+make compose-up                      # postgres, redis (qdrant optional — retrieval
+                                      #   routes 503 without it, same as the CLI)
+export API_AUTH_TOKEN=change-me
+make run                             # API on :8000
+make frontend-install                # first time only
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8000 make run-frontend   # frontend on :3000
+```
+
+Open `http://localhost:3000`, paste the same token into the nav bar's "API token"
+field (kept in the browser's `localStorage`, never baked into the build), and use the
+Playground to launch a real investigation. Or via Docker Compose:
+
+```bash
+docker compose --profile infra up -d postgres redis
+API_AUTH_TOKEN=change-me docker compose up --build app frontend
+```
+
+`make frontend-lint` / `make frontend-test` / `make frontend-build` run ESLint,
+Vitest + React Testing Library smoke tests, and the production build, respectively.
+
+**Known limitations, stated plainly rather than papered over**: there is no
+`GET /v1/agent-tasks` list-all route, so the Overview page's "recent tasks" list is
+per-browser (`localStorage`), not server-side; tool-invocation history is in-memory/
+per-process only (no cross-task browsing); evaluation listing is scoped to the 5
+fixed golden scenarios; there is no cross-task cost ledger, only each task's own real
+`budget_spent`.
 
 ## Optional local infrastructure
 
 ```bash
-make compose-up    # postgres, qdrant, redis — all optional; redis still unused
+make compose-up    # postgres, qdrant, redis — all optional; redis powers Phase 9's
+                    #   live observability streaming when REDIS_URL is configured
 make compose-down
 ```
 
@@ -305,7 +409,9 @@ found on a development machine; see the comment in `docker-compose.yml`.
 ```
 src/agentforge/
 ├── core/            # value objects, typed Protocol interfaces, errors, config, logging, health — implemented
-├── api/             # FastAPI app (health/info only this phase) — implemented
+├── api/             # FastAPI app; api/v1/* — versioned, API-key-authenticated
+│                    #   dashboard backend (agent tasks, retrieval, data sources,
+│                    #   memory, tools, benchmarks, evaluations, models) — implemented (Phase 12)
 ├── cli.py           # minimal CLI (version, healthcheck, ingest, chunks, kb, tools, models, agent, memory) — implemented
 ├── ingestion/       # connectors, parsers, pipeline, manifests/checkpoints/reports — implemented (Phase 1)
 │   ├── chunking/    # 5 chunking strategies, tokenizer, pipeline, analysis — implemented (Phase 6)
@@ -318,12 +424,19 @@ src/agentforge/
 ├── models/          # Model Gateway, capability registry, OpenAI/Anthropic/local adapters — implemented (Phase 3)
 ├── agents/          # planning, orchestration, budget control, 3 execution strategies — implemented (Phase 4)
 ├── memory/          # working/session/episodic/semantic/procedural, write policy, context assembler — implemented (Phase 8)
-├── evaluation/      # scoring/regression over Phase 5's golden scenarios — empty until Phase 10
-└── observability/   # event streaming, self-instrumentation — empty until Phase 9
+├── evaluation/      # scoring/regression over Phase 5's golden scenarios, real
+│                    #   BudgetController policies (fixed/heuristic/learned) —
+│                    #   implemented (Phases 10, 11)
+└── observability/   # Redis pub/sub event streaming, run replay — implemented (Phase 9)
+
+frontend/            # Next.js/TypeScript dashboard — overview, agent playground,
+                      #   live execution graph (React Flow), tool/knowledge-base/
+                      #   retrieval/memory explorers, benchmarks, model/cost
+                      #   views — implemented (Phase 12)
 ```
 
-"Empty until Phase N" packages contain only a docstring naming their future
-responsibility — no placeholder classes or unused abstractions.
+Every package above is now implemented; none remain at the "docstring only, no code
+yet" stage this note used to describe.
 
 ## Documentation
 
@@ -351,6 +464,11 @@ responsibility — no placeholder classes or unused abstractions.
 - `docs/MEMORY.md` — Phase 8's memory subsystem: record shape, write policy,
   scoring/dedup/expiration, context assembly, isolation/redaction, and real evaluation
   results
+- `docs/OBSERVABILITY.md` — Phase 9's real Redis pub/sub event streaming, the SSE
+  endpoint, and run replay, with live-verified results and known limitations
+- `docs/RESEARCH_RESULTS.md` — Phase 11's real experiment results, once the sweep has
+  actually run (not written before then — see `docs/RESEARCH_PLAN.md`'s honesty
+  commitments)
 - `docs/adr/` — architecture decision records
 - `docs/progress-log.md` — dated, append-only record of what's actually been done
 

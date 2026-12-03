@@ -26,6 +26,14 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = Field(default=8000, ge=1, le=65535)
 
+    # Phase 12: the API's own caller auth (distinct from every other *_api_key field
+    # below, which authenticate this app's outbound calls to third-party services).
+    # `api_auth_token` unset means every /v1/* route fails closed with 503, never a
+    # silent "no auth required" fallback — see api/auth.py. `cors_allow_origins`
+    # lists the frontend origin(s) allowed to call the API from a browser.
+    api_auth_token: SecretStr | None = None
+    cors_allow_origins: list[str] = Field(default_factory=list)
+
     # Optional local infrastructure (docker-compose). None of these are required for
     # Phase 0 — nothing in the codebase queries them yet. When set, the health check
     # reports their TCP reachability; when unset, they're reported as "not configured".

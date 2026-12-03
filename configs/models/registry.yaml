@@ -14,9 +14,22 @@
 # llama3.2:3b is the one entry verified against a real, running local server this
 # session (a local Ollama instance, http://localhost:11434) — see
 # docs/MODEL_COMPARISON.md for what was actually exercised.
+#
+# Phase 11: `gpt-6.2-astra` (a fictional placeholder model id — this account's real
+# `GET /v1/models` list has no such model) replaced with `gpt-5.4-mini`, a real id
+# confirmed live against the account. `claude-opus-5-5` added as a new entry.
+# Pricing for `gpt-5.4-mini`/`claude-opus-5-5`/`claude-haiku-5-5` (the latter's price
+# below was corrected in the same pass — its previous figures were a placeholder, not
+# a verified one) was fetched live from each provider's own current pricing page on
+# 2026-12-02 (openai: https://developers.openai.com/api/docs/pricing; anthropic:
+# https://platform.claude.com/docs/en/about-claude/pricing) and converted from the
+# pages' per-million-token figures to this file's per-1k-token convention.
+# Anthropic's Haiku 5.5 price is tiered by prompt length (>100k tokens costs 5x more
+# per the same page); the <=100k tier is used here since that's the common case for
+# this project's per-step model calls.
 
 models:
-  - model_id: "gpt-6.2-astra"
+  - model_id: "gpt-5.4-mini"
     provider_name: openai
     deployment_type: hosted_api
     context_window_tokens: 128000
@@ -24,8 +37,8 @@ models:
     supports_tool_calling: true
     supports_structured_output: true
     supports_streaming: true
-    input_price_per_1k_tokens: "0.00015"
-    output_price_per_1k_tokens: "0.0006"
+    input_price_per_1k_tokens: "0.00075"
+    output_price_per_1k_tokens: "0.0045"
 
   - model_id: "claude-haiku-5-5"
     provider_name: anthropic
@@ -40,8 +53,19 @@ models:
     # is real and usable, just via a different mechanism than a native field.
     supports_structured_output: true
     supports_streaming: true
-    input_price_per_1k_tokens: "0.0008"
-    output_price_per_1k_tokens: "0.004"
+    input_price_per_1k_tokens: "0.0001"
+    output_price_per_1k_tokens: "0.0005"
+
+  - model_id: "claude-opus-5-5"
+    provider_name: anthropic
+    deployment_type: hosted_api
+    context_window_tokens: 200000
+    max_output_tokens: 8192
+    supports_tool_calling: true
+    supports_structured_output: true
+    supports_streaming: true
+    input_price_per_1k_tokens: "0.004"
+    output_price_per_1k_tokens: "0.02"
 
   - model_id: "llama3.2:3b"
     provider_name: local
@@ -63,11 +87,22 @@ models:
 
 routes:
   - name: default
-    # Only one model is actually callable in this environment this session (no
-    # OPENAI_API_KEY/ANTHROPIC_API_KEY configured) — the chain still lists the hosted
-    # models after the local one so `complete_with_routing` is exercised for real
-    # against a genuine multi-entry fallback chain, not just a single-element list.
-    model_ids: ["llama3.2:3b", "gpt-6.2-astra", "claude-haiku-5-5"]
+    # Both OPENAI_API_KEY and ANTHROPIC_API_KEY are now configured (Phase 11) — the
+    # chain still lists the hosted models after the local one so `complete_with_routing`
+    # is exercised for real against a genuine multi-entry fallback chain, not just a
+    # single-element list.
+    model_ids: ["llama3.2:3b", "gpt-5.4-mini", "claude-haiku-5-5"]
 
   - name: cheap_first
-    model_ids: ["llama3.2:3b", "claude-haiku-5-5", "gpt-6.2-astra"]
+    model_ids: ["llama3.2:3b", "claude-haiku-5-5", "gpt-5.4-mini"]
+
+# Phase 11: the adaptive-execution research contribution's model-tier axis.
+# `BudgetController` implementations (`agentforge.evaluation.policies`) resolve a
+# tier name to one of these real model_ids before returning a `StepBudget` — `agents`
+# itself never reads this map (it only ever sees the already-resolved model_id string
+# on `StepBudget.model_tier`), since `agents` never imports `agentforge.models`
+# (see ARCHITECTURE.md Section 3).
+tiers:
+  cheap: "llama3.2:3b"
+  mid: "claude-haiku-5-5"
+  capable: "claude-opus-5-5"

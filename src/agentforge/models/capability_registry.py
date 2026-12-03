@@ -18,6 +18,7 @@ class ModelCapabilityRegistry:
     def __init__(self, config: ModelRegistryConfig) -> None:
         self._models = {entry.model_id: entry for entry in config.models}
         self._routes = {route.name: route for route in config.routes}
+        self._tiers = dict(config.tiers)
 
     @classmethod
     def from_yaml(cls, path: Path) -> ModelCapabilityRegistry:
@@ -40,3 +41,19 @@ class ModelCapabilityRegistry:
 
     def list_routes(self) -> list[RoutingPolicy]:
         return list(self._routes.values())
+
+    def list_tiers(self) -> dict[str, str]:
+        """Phase 12: the `/v1/models` route's read-only view of the tier→model_id
+        map, for the dashboard's model-tier/pricing table.
+        """
+        return dict(self._tiers)
+
+    def tier_model_id(self, tier: str) -> str:
+        """Resolves a Phase 11 model-tier name (`"cheap"`/`"mid"`/`"capable"`) to a
+        real `model_id`. Only `evaluation.policies.BudgetController` implementations
+        call this — `agents` never does (see `ARCHITECTURE.md` Section 3).
+        """
+        model_id = self._tiers.get(tier)
+        if model_id is None:
+            raise ConfigurationError(f"no model tier named {tier!r} in the model registry")
+        return model_id

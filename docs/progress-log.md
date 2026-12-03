@@ -817,3 +817,177 @@ files leave ephemeral.
 `docs/ARCHITECTURE.md`, `README.md` all updated with real, live-verified facts in
 place of the "design only"/"not yet verified" language they carried before this
 phase.
+
+## 2026-12-02 — Phase 9: Observability, Phase 10: Evaluation harness, Phase 11: Adaptive budget-aware execution (implementation)
+
+**Scope note**: the user's request (informally "Phase 9" in their own count) mapped to
+canonical Phase 11, which itself names Phase 10's harness as a prerequisite — so this
+entry covers three canonical phases built in sequence this session, confirmed with the
+user via explicit questions before starting (IncidentBench = Phase 5's 5 golden
+scenarios; build Phase 10 and full-scope Phase 9 first; the user provided real hosted
+OpenAI/Anthropic API keys rather than a second local Ollama model for the tier axis).
+
+**Phase 9 (Observability)**: real Redis pub/sub (`observability.redis_bus.
+RedisEventBus`, the first real use of Redis in this project), an SSE endpoint (`GET
+/tasks/{task_id}/events/stream`), and `agentforge agent replay` (reconstructs a
+timeline from the checkpointed event log alone). Live-verified: a client connected
+before task start saw a real ReAct run's events live and in order; replay reproduced
+the identical timeline from storage alone, Redis never involved. See
+`docs/OBSERVABILITY.md`.
+
+**Phase 10 (Evaluation harness)**: `evaluation.metrics` (`AffectedServiceMatch`,
+`RootCauseKeywordMatch`, `Cost`, `Latency`, all deterministic, never LLM-judged) and
+`evaluation.regression_store.PostgresEvaluationStore`. Required a Protocol redesign
+along the way: `EvaluationMetric.score`'s original `(result, ground_truth)` signature
+couldn't carry the event log or the parsed `IncidentReport` the real metrics need, so
+`core.models.ScoringContext` was introduced and the Protocol updated to
+`score(context, ground_truth)`.
+
+Live-verified against the real OTel Demo + Postgres: `agentforge evaluate
+run-scenarios --model-id llama3.2:3b` ran the full 5-scenario batch to completion
+without crashing and produced real scored numbers. The honest result: **0 of 5
+scenarios succeeded** — this is the same already-documented `llama3.2:3b`
+planning-reliability limitation from the prior Phase 5 entry above, not a new bug.
+
+**A second real flagd variant-mismatch bug, same class as Phase 5's `imageSlowLoad`
+fix**: `cartFailure`'s real variants are percentage-valued (`{"10%",...,"100%","off"}`)
+with no `"on"` variant — found live, fixed by setting `flag_variant="100%"` on
+`FAILED_REQUESTS_CART_FAILURE`. `FaultInjector.activate()`'s atomic rollback (built in
+Phase 5) was confirmed to still work correctly under this new failure mode.
+
+**A real robustness gap, found and fixed**: the first live `evaluate run-scenarios`
+run crashed the entire 5-scenario batch on an uncaught, bare `TimeoutError` from
+`models.gateway.ModelGateway._run_with_retry` (not an `AgentForgeError` subclass, so
+the existing per-scenario `except AgentForgeError` guard didn't catch it) — losing
+every scenario's results, not just the slow one. Fixed by widening that guard to
+`except (AgentForgeError, TimeoutError)`; re-running afterward completed the full
+batch and produced the real scored report described above.
+
+**Phase 11 (Adaptive budget-aware execution) — implementation complete, empirical
+comparison not yet run**: `core.protocols.BudgetController` gained `should_verify`/
+`should_stop`, and `allocate` gained a `state` parameter beyond the original Phase 0
+sketch's `task`/`step` (the heuristic/learned policies need live evidence/failure
+state to route, not just the static task — found and fixed before any policy code
+depended on the insufficient original signature). `agents.strategies.
+plan_and_execute`/`planner_executor_verifier` consult these hooks additively
+(`deps.budget_controller=None` reproduces every pre-Phase-11 behavior exactly, itself
+one of the research design's fixed baselines). Three real policy families now exist:
+`evaluation.policies.fixed` (`FixedCheapPolicy`/`FixedExpensivePolicy`/
+`FixedEvenSplitPolicy`), `evaluation.policies.heuristic.HeuristicAdaptivePolicy`
+(four ablation axes as constructor flags — one class, not four near-duplicates), and
+`evaluation.policies.learned.LearnedRoutingPolicy` (scikit-learn logistic regression +
+isotonic calibration, with an explicit `MIN_TRAINING_EXAMPLES` check that is expected
+to not be met given only 5 golden scenarios — reported as such, not routed around).
+`evaluation.calibration` (Brier score, reliability bins) exists to validate
+`Verifier.verify`'s self-reported `confidence` rather than trust it, per
+`RESEARCH_PLAN.md`'s explicit warning.
+
+**A pre-existing fictional model id and an unverified price, found while wiring real
+tiers**: `configs/models/registry.yaml`'s `gpt-6.2-astra` was not a real OpenAI model
+id (confirmed against the account's own `GET /v1/models`) — fixed to `gpt-5.4-mini`.
+`claude-haiku-5-5`'s existing price (`$0.0008`/`$0.004` per 1k tokens) did not match
+Anthropic's actual published pricing (`$0.0001`/`$0.0005` per 1k, fetched live from
+`platform.claude.com/docs/en/about-claude/pricing` on this date) — fixed, and a new
+`claude-opus-5-5` entry added with real fetched pricing, plus a `tiers:` map (`cheap:
+llama3.2:3b`, `mid: claude-haiku-5-5`, `capable: claude-opus-5-5`).
+
+`scripts/run_research_experiments.py` (dry-run by default; `--execute` required for
+real, billed hosted-tier calls — smoke-tested in dry-run mode, prints the real planned
+run count: 99 runs, 84 touching a hosted tier, for the default 3 repetitions) and
+`scripts/analyze_research_experiments.py` (bootstrap CIs only where `n` supports them,
+Pareto frontier, paired per-scenario deltas, per-ablation deltas, plots, `REPORT.md` —
+smoke-tested end-to-end against synthetic data) exist but have not been run for real:
+that requires real money against the now-configured OpenAI/Anthropic accounts, and is
+explicitly gated on the user's go-ahead rather than assumed.
+
+**Also fixed along the way**: two pre-existing tests silently drifted out of sync with
+Protocol signature changes made earlier this session (`test_runner.py`'s mock flagd
+config still used `"on"` for `cartFailure`; `test_protocols.py`'s `BudgetController`/
+`EvaluationMetric` fakes still used the pre-Phase-11/pre-Phase-10 signatures) — both
+still passed at runtime (Python `Protocol` `isinstance` checks only match method
+names, not signatures, and `tests/` is outside `mypy`'s `packages` config), so neither
+was caught by `make check` until read closely. Fixed both; `make check` (ruff, format,
+`mypy --strict` over `src/`, 622 tests) is clean.
+
+**Infra introduced**: `redis` (Phase 9, real pub/sub), `numpy`/`scipy`/`scikit-learn`/
+`matplotlib` (Phase 11 — bootstrap CIs, the learned policy, and plots respectively).
+
+**Docs**: `docs/OBSERVABILITY.md` (new), `docs/RESEARCH_PLAN.md` (evaluation-set
+size/composition and dev/test split filled in), `docs/ROADMAP.md`, `docs/
+ARCHITECTURE.md` (Sections 2, 3, 8), `experiments/README.md` (stale "Phase 9"
+reference corrected to "Phase 11") all updated. `docs/RESEARCH_RESULTS.md` is
+deliberately not yet written — per `RESEARCH_PLAN.md`'s own honesty commitment #1, no
+benchmark number exists until the real sweep actually runs.
+
+## 2026-12-03 — Phase 12: Polished application & observability dashboard
+
+**Scope note**: the user's second pasted request this session (informally "Phase 10"
+in their own count) matched no existing canonical phase — a versioned FastAPI
+surface, an auth mechanism (confirmed with the user: a single static API key,
+fail-closed if unset), and a 10-page Next.js dashboard. Registered and built as a
+pure append, canonical Phase 12.
+
+Built `src/agentforge/api/v1/*` (agent tasks, event streaming, retrieval, data
+sources, memory, tools, benchmarks, evaluations, models) as thin wrappers over the
+existing `agents.sdk`/`retrieval`/`memory`/`tools`/`evaluation` entry points, plus
+`src/agentforge/api/auth.py` and a new `frontend/` (Next.js 16, TypeScript) covering
+all 10 requested page concepts across 9 routes. 38 new backend unit tests across
+9 router test files, 6 new live integration tests against real Postgres/Redis
+(`tests/integration/test_api_live.py`), and 28 Vitest/RTL frontend tests, all
+passing. `make check` (ruff, format, `mypy --strict`, 669 tests) clean; frontend
+`npm run build`/`lint`/`test` clean.
+
+**A real, previously-unknown engine bug found live, not in a test**: ran a real
+incident-investigation task through the new API against real local `llama3.2:3b`.
+The model's planner failed (a known, already-documented `llama3.2:3b` reliability
+issue — it named a null tool for a step), raising `PlanningError` — but
+`AgentOrchestrator._run()` had no exception handling around `strategy.run(...)` at
+all, so the checkpointed `AgentState` was left stuck at whatever was last saved
+(`status: "running"`, zero plan steps) forever. A direct CLI caller would still see
+the crash traceback; the new API's poller (and any future `resume`) saw nothing
+wrong — a task silently stuck running forever. This almost certainly predates Phase
+12 (nothing about `_run`'s exception handling is new), but only became obviously
+harmful once a poll-based caller existed to observe it. Fixed:
+`agents/orchestrator.py::_run` now catches `(AgentForgeError, TimeoutError)`,
+persists a real `"failed"` terminal state, emits a `task_failed` event, then
+re-raises — so every caller sees the run actually ended, not just the one that
+happened to be watching the traceback. Verified live: restarted the real API,
+created a fresh real task, confirmed `status` became `"failed"` (not stuck
+`"running"`) with a `task_failed` event carrying the real crash summary. Regression
+test added: `tests/unit/agents/test_orchestrator.py` — the first dedicated
+`AgentOrchestrator` unit-test file in the codebase (no `AgentOrchestrator`-specific
+test existed before this).
+
+**An open-source-release-readiness pass** (prompted by the user's explicit request to
+check the whole project for a public release) found and fixed one real packaging
+bug: `frontend/.gitignore`'s blanket `.env*` pattern was silently also excluding
+`frontend/.env.example` — the one env file meant to be committed. Fixed by adding
+`!.env.example`, matching the root `.gitignore`'s existing exception for the same
+file. No secrets, credentials, or other tracked build artifacts were found. Two
+other checked-in docs (`AGENTS.md`, `README.md`) still claimed "Phases 9, 10, 11 not
+started" — stale since those phases' own entries above — corrected to match this
+file and `docs/ROADMAP.md`'s phase table.
+
+**Not done, and said plainly rather than implied**: the planned visual
+click-through of the rendered dashboard UI in a real browser did not happen (the
+Chrome browser extension used for that was not connected in this environment).
+Frontend verification instead rests on: automated Vitest/RTL tests, `next build`'s
+own SSR output (confirmed it renders real loading/error states, not a crash), and
+direct `curl` checks of every `/v1/*` route returning real (non-mocked) data — a
+narrower standard than an actual visual walkthrough.
+
+**Deliberately scoped out, not invented**: `GET /v1/benchmarks/runs/{run_id}` from
+the original plan was dropped as redundant with the already-existing `/v1/agent-
+tasks/{id}` + `/v1/evaluations/{scenario_id}`. The Tool Inspector page is scoped to
+definitions + an ad-hoc "try it now" invoke, not historical cross-task invocation
+browsing (`InvocationStore` is in-memory/per-process only). The "recent tasks" list
+on the Overview page is client-side `localStorage` only, since there is no `GET
+/v1/agent-tasks` list-all backend route.
+
+**Infra introduced**: none new on the backend (reuses existing Postgres/Redis/
+Qdrant); `frontend/` adds a Node 20+/Next.js toolchain and a new `frontend` Docker
+Compose service.
+
+**Docs**: `docs/ROADMAP.md` (status row), `docs/ARCHITECTURE.md` (Sections 1, 3, 8),
+`README.md` (Dashboard section, Commands table, project layout), `AGENTS.md`
+(stale phase-status line) all updated.

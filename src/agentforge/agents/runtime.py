@@ -18,6 +18,7 @@ from typing import Protocol, runtime_checkable
 
 from agentforge.core.models import AgentState, AgentTask, ExecutionEvent
 from agentforge.core.protocols import (
+    BudgetController,
     CheckpointStore,
     MemoryWriter,
     ModelProvider,
@@ -45,6 +46,15 @@ class AgentDependencies:
     about any strategy's behavior — memory integration is deliberately this thin,
     not rewired into strategy control flow (see `docs/MEMORY.md`).
     """
+    budget_controller: BudgetController | None = None
+    """Optional, additive (Phase 11): when set, `plan_and_execute`/
+    `planner_executor_verifier` consult it for per-step model-tier/retrieval-depth
+    allocation and for the verify/stop decisions. `None` (the default) reproduces
+    every strategy's pre-Phase-11 behavior exactly — always `task.model_id`, no
+    retrieval-depth override, verification always runs, no early stop — which is
+    itself one of Phase 11's fixed baselines ("no adaptive policy at all"), not a
+    placeholder.
+    """
 
 
 @runtime_checkable
@@ -60,3 +70,18 @@ class ExecutionStrategy(Protocol):
     async def run(
         self, task: AgentTask, state: AgentState, deps: AgentDependencies
     ) -> AgentState: ...
+
+    async def reject_step(
+        self, task: AgentTask, state: AgentState, deps: AgentDependencies
+    ) -> AgentState:
+        """Phase 12: a human denial of the one pending `awaiting_approval` step —
+        the counterpart to `AgentOrchestrator.approve_step`'s resume-via-`run`. No
+        tool is re-invoked; each strategy records the denial exactly as it already
+        records any other failed step, per that strategy's own recovery semantics
+        (ReAct feeds it back to the model and continues; Plan-and-Execute/Planner-
+        Executor-Verifier end the run as "failed", with no auto-replan, matching
+        the existing precedent that a tool failing even after approval already
+        behaves this way). A no-op (returns `state` unchanged) if nothing is
+        actually pending.
+        """
+        ...

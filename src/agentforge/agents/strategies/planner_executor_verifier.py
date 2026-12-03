@@ -5,6 +5,12 @@ evidence and go again — bounded by `AgentTask.max_replan_rounds`, unlike
 cancellation, budget checks, approval handling) is identical to `plan_and_execute`'s,
 so it's reused directly rather than re-implemented — the only new behavior here is
 the verify-then-maybe-replan loop around it.
+
+Phase 11, additive: when `deps.budget_controller` is set and its `should_verify`
+returns `False` for the current state, the verifier call is skipped entirely and the
+executor's "done" state is accepted as-is -- the hook a disabled-verification
+ablation needs to actually save the verifier's model call, not just ignore its
+result.
 """
 
 from __future__ import annotations
@@ -34,6 +40,22 @@ class PlannerExecutorVerifierStrategy:
         while True:
             state = await self._executor.run(task, state, deps)
             if state.status != "done":
+                return state
+
+            skip_verification = (
+                deps.budget_controller is not None
+                and not await deps.budget_controller.should_verify(task, state)
+            )
+            if skip_verification:
+                await emit(
+                    deps,
+                    build_event(
+                        task.task_id,
+                        "verification_completed",
+                        "verification skipped by budget policy",
+                        data={"skipped": True},
+                    ),
+                )
                 return state
 
             sufficient, confidence, summary = await verifier.verify(task.goal, state.evidence)
@@ -78,3 +100,11 @@ class PlannerExecutorVerifierStrategy:
             await deps.checkpoint_store.save_state(state)
             replan_summary = f"replanned after insufficient evidence: {len(revised.steps)} steps"
             await emit(deps, build_event(task.task_id, "plan_revised", replan_summary))
+
+    async def reject_step(
+        self, task: AgentTask, state: AgentState, deps: AgentDependencies
+    ) -> AgentState:
+        """DAG execution (including approval handling) is `plan_and_execute`'s —
+        delegate directly, same as `run` does for the happy path."""
+
+        return await self._executor.reject_step(task, state, deps)

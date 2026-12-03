@@ -11,6 +11,16 @@ folded back into `state` sequentially, after the whole level finishes, so the
 checkpointed snapshot is never written from two coroutines at once, and so budget
 spend (one step + whatever tokens/cost/seconds it used) is recorded exactly once per
 attempted step.
+
+Phase 11, additive: when `deps.budget_controller` is set, `_run_step` asks it to
+`allocate` each step's model tier/retrieval depth before running it — `StepBudget.
+model_tier` is used directly as the `model_id` passed to `deps.model.complete`; a
+concrete `BudgetController` (`agentforge.evaluation.policies`) resolves a tier name
+to a real model_id itself, since `agents` never imports `agentforge.models` (see
+`ARCHITECTURE.md` Section 3). `_execute_dag` also asks `should_stop` after each
+level — unrelated to, and never a substitute for, `agents.budget`'s unconditional
+hard-budget check just above it, which still runs exactly as before regardless of
+whether a `budget_controller` is set.
 """
 
 from __future__ import annotations
@@ -37,6 +47,7 @@ from agentforge.core.models import (
     ExecutionEvent,
     ExecutionEventType,
     PlanStep,
+    StepBudget,
     TokenUsage,
     ToolInvocation,
 )
@@ -60,6 +71,15 @@ def _step_by_id(plan_steps: list[PlanStep], step_id: str) -> PlanStep:
         if step.step_id == step_id:
             return step
     raise KeyError(step_id)
+
+
+def _is_retrieval_tool(deps: AgentDependencies, tool_name: str | None) -> bool:
+    if tool_name is None:
+        return False
+    for definition in deps.tool_catalog.list_definitions():
+        if definition.name == tool_name:
+            return "retrieval" in definition.tags
+    return False
 
 
 class PlanAndExecuteStrategy:
@@ -157,6 +177,11 @@ class PlanAndExecuteStrategy:
                 await deps.checkpoint_store.save_state(failed_state)
                 return failed_state
 
+            if deps.budget_controller is not None:
+                stop, reason = await deps.budget_controller.should_stop(task, state)
+                if stop:
+                    return await self._early_stop(task, state, deps, reason)
+
         state = state.model_copy(update={"status": "done", "updated_at": datetime.now(UTC)})
         await deps.checkpoint_store.save_state(state)
         await emit(deps, build_event(task.task_id, "task_completed", "plan executed to completion"))
@@ -199,7 +224,13 @@ class PlanAndExecuteStrategy:
 
         resolved_args = resolve_arguments(step.tool_arguments or {}, state.step_results)
 
+        step_budget: StepBudget | None = None
+        if deps.budget_controller is not None:
+            step_budget = await deps.budget_controller.allocate(task, state, step)
+
         if step.kind == "model_call":
+            model_id = step_budget.model_tier if step_budget is not None else task.model_id
+            max_tokens = step_budget.max_tokens if step_budget is not None else None
             response = await deps.model.complete(
                 CompletionRequest(
                     messages=[
@@ -208,14 +239,15 @@ class PlanAndExecuteStrategy:
                             content=f"{step.description}\n\nContext:\n{json.dumps(resolved_args)}",
                         )
                     ],
-                    model_id=task.model_id,
+                    model_id=model_id,
+                    max_tokens=max_tokens,
                 )
             )
             output: dict[str, object] = {"answer": response.text}
             event = build_event(
                 task.task_id, "step_succeeded", f"reasoned: {step.description}", step_id=step_id
             )
-            return _StepOutcome(
+            outcome = _StepOutcome(
                 step_id,
                 "done",
                 output,
@@ -226,6 +258,16 @@ class PlanAndExecuteStrategy:
                 cost_usd=response.cost.amount_usd,
                 seconds=response.latency_seconds,
             )
+            await self._maybe_record_spend(task, deps, outcome)
+            return outcome
+
+        if step_budget is not None and _is_retrieval_tool(deps, step.tool_name):
+            resolved_args = {
+                **resolved_args,
+                "k": step_budget.retrieval_k,
+                "use_rerank": step_budget.use_rerank,
+                "use_multi_hop": step_budget.use_multi_hop,
+            }
 
         invocation = ToolInvocation(
             invocation_id=step_id,
@@ -249,9 +291,11 @@ class PlanAndExecuteStrategy:
             event = build_event(
                 task.task_id, "step_failed", f"{step.tool_name} failed: {message}", step_id=step_id
             )
-            return _StepOutcome(
+            outcome = _StepOutcome(
                 step_id, "failed", result.output, None, False, event, seconds=result.latency_seconds
             )
+            await self._maybe_record_spend(task, deps, outcome)
+            return outcome
 
         evidence = EvidenceReference(
             evidence_id=str(uuid4()),
@@ -263,8 +307,24 @@ class PlanAndExecuteStrategy:
         event = build_event(
             task.task_id, "step_succeeded", f"{step.tool_name} succeeded", step_id=step_id
         )
-        return _StepOutcome(
+        outcome = _StepOutcome(
             step_id, "done", result.output, evidence, False, event, seconds=result.latency_seconds
+        )
+        await self._maybe_record_spend(task, deps, outcome)
+        return outcome
+
+    async def _maybe_record_spend(
+        self, task: AgentTask, deps: AgentDependencies, outcome: _StepOutcome
+    ) -> None:
+        if deps.budget_controller is None:
+            return
+        usage = (
+            outcome.usage
+            if outcome.usage is not None
+            else TokenUsage(prompt_tokens=0, completion_tokens=0)
+        )
+        await deps.budget_controller.record_spend(
+            task.task_id, outcome.step_id, usage, float(outcome.cost_usd), outcome.seconds
         )
 
     async def _resume_approval(
@@ -325,12 +385,57 @@ class PlanAndExecuteStrategy:
         await emit(deps, outcome.event)
         return state
 
+    async def reject_step(
+        self, task: AgentTask, state: AgentState, deps: AgentDependencies
+    ) -> AgentState:
+        """A human denial of the one pending step — unlike `approve_step`'s resume,
+        there is no tool to run: the step is recorded "failed" directly, exactly as
+        `_execute_dag`'s own any-step-failed branch already does, with no auto-replan
+        (matching the existing, pre-Phase-12 precedent that a tool failing even after
+        approval also ends the task without a replan round — see `_resume_approval`'s
+        own "else" branch, unchanged by this method).
+        """
+
+        pending = _pending_approval_step(state)
+        if pending is None:
+            return state
+
+        event = build_event(
+            task.task_id,
+            "approval_denied",
+            f"{pending.tool_name} was rejected by a human reviewer",
+            step_id=pending.step_id,
+        )
+        outcome = _StepOutcome(pending.step_id, "failed", {}, None, False, event)
+        state = self._merge_level(state, [outcome])
+        state = state.model_copy(update={"status": "failed", "updated_at": datetime.now(UTC)})
+        await deps.checkpoint_store.save_state(state)
+        await emit(deps, event)
+        return state
+
     async def _check_cancelled(self, task: AgentTask, deps: AgentDependencies) -> AgentState | None:
         persisted = await deps.checkpoint_store.load_state(task.task_id)
         if persisted is not None and persisted.status == "cancelled":
             await emit(deps, build_event(task.task_id, "task_cancelled", "run was cancelled"))
             return persisted
         return None
+
+    async def _early_stop(
+        self, task: AgentTask, state: AgentState, deps: AgentDependencies, reason: str
+    ) -> AgentState:
+        steps = [
+            step.model_copy(update={"status": "skipped"})
+            if step.status in ("pending", "ready")
+            else step
+            for step in state.plan.steps
+        ]
+        plan = state.plan.model_copy(update={"steps": steps})
+        state = state.model_copy(
+            update={"plan": plan, "status": "done", "updated_at": datetime.now(UTC)}
+        )
+        await deps.checkpoint_store.save_state(state)
+        await emit(deps, build_event(task.task_id, "early_stop", reason))
+        return state
 
     async def _exhausted(
         self, task: AgentTask, state: AgentState, deps: AgentDependencies, dimension: str

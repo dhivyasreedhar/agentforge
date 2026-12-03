@@ -18,7 +18,9 @@ from agentforge.core.models import (
 ToolHandler = Callable[[ToolInvocation], Awaitable[ToolResult]]
 
 
-def make_tool_definition(name: str, *, requires_approval: bool = False) -> ToolDefinition:
+def make_tool_definition(
+    name: str, *, requires_approval: bool = False, tags: list[str] | None = None
+) -> ToolDefinition:
     return ToolDefinition(
         name=name,
         description=f"fake tool {name}",
@@ -28,6 +30,7 @@ def make_tool_definition(name: str, *, requires_approval: bool = False) -> ToolD
             level="write" if requires_approval else "read_only",
             requires_approval=requires_approval,
         ),
+        tags=tags or [],
     )
 
 

@@ -36,6 +36,7 @@ from agentforge.agents.workflows import (
 )
 from agentforge.core.config import Settings, get_settings
 from agentforge.core.errors import (
+    AgentForgeError,
     MemoryWriteRejectedError,
     ModelNotFoundError,
     ModelProviderError,
@@ -49,7 +50,7 @@ from agentforge.core.models import (
     Budget,
     CompletionMessage,
     CompletionRequest,
-    GoldenScenario,
+    ExecutionResult,
     MemoryKind,
     MemoryQuery,
     ModelToolSpec,
@@ -59,7 +60,9 @@ from agentforge.core.models import (
     ToolInvocation,
     ToolResult,
 )
-from agentforge.core.protocols import ModelProvider, Retriever
+from agentforge.core.protocols import BudgetController, ModelProvider, Retriever
+from agentforge.evaluation.policies import BUDGET_POLICY_NAMES, build_budget_controller
+from agentforge.evaluation.regression_store import PostgresEvaluationStore
 from agentforge.ingestion.chunking.analysis import analyze_run, discover_runs
 from agentforge.ingestion.chunking.pipeline import ChunkingPipeline
 from agentforge.ingestion.chunking.registry import ALL_STRATEGY_NAMES
@@ -76,9 +79,6 @@ from agentforge.ingestion.manifest import IngestionManifest
 from agentforge.ingestion.pipeline import IngestionPipeline
 from agentforge.ingestion.report import IngestionReport
 from agentforge.integrations.github_common import build_github_client
-from agentforge.integrations.otel_demo.log_query import build_query_logs_tool
-from agentforge.integrations.otel_demo.metric_query import build_query_metrics_tool
-from agentforge.integrations.otel_demo.trace_query import build_search_traces_tool
 from agentforge.integrations.registry_setup import build_default_registry
 from agentforge.memory.factory import build_memory_manager
 from agentforge.models.capability_registry import ModelCapabilityRegistry
@@ -94,11 +94,14 @@ from agentforge.models.providers.local_openai_compatible import (
     build_local_model_client,
 )
 from agentforge.models.providers.openai import OpenAIProvider, build_openai_client
+from agentforge.observability.live import build_redis_on_event
+from agentforge.observability.redis_bus import RedisEventBus
+from agentforge.observability.replay import build_timeline
 from agentforge.retrieval.evaluation import EvalQuery, build_eval_report, load_eval_queries
 from agentforge.retrieval.factory import build_retrieval_stack
 from agentforge.scenarios.definitions import SCENARIOS_BY_ID
 from agentforge.scenarios.fault_injector import FaultInjector
-from agentforge.scenarios.runner import run_scenario
+from agentforge.scenarios.harness import run_golden_scenario, score_scenario_run
 from agentforge.tools.executor import ToolExecutor
 
 DEFAULT_INGESTION_CONFIG = Path("configs/ingestion/sources.yaml")
@@ -523,6 +526,35 @@ def _agent_budget_from_args(args: argparse.Namespace) -> Budget:
     )
 
 
+async def _run_agent_task_streaming(
+    task: AgentTask,
+    *,
+    scenario_id: str | None = None,
+    budget_controller: BudgetController | None = None,
+) -> ExecutionResult:
+    """Runs a task via `agent_sdk.run_agent_task`, publishing every `ExecutionEvent`
+    to Redis (Phase 9) when `settings.redis_url` is configured — unchanged, silent
+    no-op otherwise.
+    """
+
+    settings = get_settings()
+    if settings.redis_url is None:
+        return await agent_sdk.run_agent_task(
+            task, scenario_id=scenario_id, budget_controller=budget_controller
+        )
+
+    bus = RedisEventBus(str(settings.redis_url))
+    try:
+        return await agent_sdk.run_agent_task(
+            task,
+            scenario_id=scenario_id,
+            on_event=build_redis_on_event(bus),
+            budget_controller=budget_controller,
+        )
+    finally:
+        await bus.aclose()
+
+
 def _cmd_agent_run(args: argparse.Namespace) -> int:
     configure_logging(get_settings())
     task = AgentTask(
@@ -534,7 +566,8 @@ def _cmd_agent_run(args: argparse.Namespace) -> int:
         max_replan_rounds=args.max_replan_rounds,
         created_at=datetime.now(UTC),
     )
-    result = asyncio.run(agent_sdk.run_agent_task(task))
+    budget_controller = _build_budget_controller(args.budget_policy)
+    result = asyncio.run(_run_agent_task_streaming(task, budget_controller=budget_controller))
     print(json.dumps(result.model_dump(mode="json"), indent=2))
     return 0 if result.status == "done" else 1
 
@@ -578,7 +611,12 @@ def _cmd_agent_run_workflow(args: argparse.Namespace) -> int:
             max_replan_rounds=args.max_replan_rounds,
         )
     scenario_id = getattr(args, "scenario_id", None)
-    result = asyncio.run(agent_sdk.run_agent_task(task, scenario_id=scenario_id))
+    budget_controller = _build_budget_controller(args.budget_policy)
+    result = asyncio.run(
+        _run_agent_task_streaming(
+            task, scenario_id=scenario_id, budget_controller=budget_controller
+        )
+    )
     print(json.dumps(result.model_dump(mode="json"), indent=2))
     return 0 if result.status == "done" else 1
 
@@ -595,6 +633,20 @@ def _cmd_agent_status(args: argparse.Namespace) -> int:
 def _cmd_agent_events(args: argparse.Namespace) -> int:
     events = asyncio.run(agent_sdk.get_task_events(args.task_id))
     print(json.dumps([e.model_dump(mode="json") for e in events], indent=2))
+    return 0
+
+
+def _cmd_agent_replay(args: argparse.Namespace) -> int:
+    """Reconstructs a task's timeline from the checkpointed event log alone (Phase
+    9) — the same data `agent events` prints as raw JSON, rendered as one line per
+    event in order.
+    """
+    events = asyncio.run(agent_sdk.get_task_events(args.task_id))
+    if not events:
+        print(json.dumps({"error": f"no events recorded for task {args.task_id!r}"}, indent=2))
+        return 1
+    for line in build_timeline(events):
+        print(line)
     return 0
 
 
@@ -628,6 +680,16 @@ def _cmd_agent_approve(args: argparse.Namespace) -> int:
     return 0 if result.status == "done" else 1
 
 
+def _cmd_agent_reject(args: argparse.Namespace) -> int:
+    try:
+        state = asyncio.run(agent_sdk.reject_step(args.task_id))
+    except PersistenceError as exc:
+        print(json.dumps({"error": str(exc)}, indent=2))
+        return 1
+    print(json.dumps(state.model_dump(mode="json"), indent=2))
+    return 0
+
+
 def _add_agent_task_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--strategy",
@@ -641,6 +703,19 @@ def _add_agent_task_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--max-steps", dest="max_steps", type=int, default=20)
     parser.add_argument("--max-replan-rounds", dest="max_replan_rounds", type=int, default=3)
+    parser.add_argument(
+        "--budget-policy",
+        dest="budget_policy",
+        choices=BUDGET_POLICY_NAMES,
+        default="none",
+        help="Phase 11 adaptive budget-aware execution policy; 'none' (default) "
+        "reproduces every strategy's pre-Phase-11 behavior unchanged",
+    )
+
+
+def _build_budget_controller(policy_name: str) -> BudgetController | None:
+    registry = ModelCapabilityRegistry.from_yaml(agent_sdk.DEFAULT_MODEL_REGISTRY_CONFIG)
+    return build_budget_controller(policy_name, registry)
 
 
 async def _run_memory_write(args: argparse.Namespace) -> dict[str, object]:
@@ -826,46 +901,13 @@ def _cmd_scenarios_list(args: argparse.Namespace) -> int:
 
 async def _run_scenarios_run(args: argparse.Namespace) -> dict[str, object]:
     settings = get_settings()
-    scenario = SCENARIOS_BY_ID[args.scenario_id]
-    jaeger = httpx.AsyncClient(base_url=str(settings.otel_demo_jaeger_url), timeout=15.0)
-    prometheus = httpx.AsyncClient(base_url=str(settings.otel_demo_prometheus_url), timeout=15.0)
-    opensearch = httpx.AsyncClient(base_url=str(settings.otel_demo_opensearch_url), timeout=15.0)
-    ofrep = httpx.AsyncClient(base_url=str(settings.otel_demo_flagd_ofrep_url), timeout=15.0)
-    _, metrics_handler = build_query_metrics_tool(prometheus)
-    _, traces_handler = build_search_traces_tool(jaeger)
-    _, logs_handler = build_query_logs_tool(opensearch)
-    injector = FaultInjector(
-        flagd_config_path=settings.otel_demo_flagd_config_path, ofrep_client=ofrep
+    record, _task_id, result = await run_golden_scenario(
+        args.scenario_id, settings=settings, model_id=args.model_id
     )
-
-    async def snapshot(_scenario: GoldenScenario) -> dict[str, object]:
-        service = scenario.expected_service
-        metrics = await metrics_handler(
-            {"promql": f'sum(rate(calls_total{{service_name="{service}"}}[5m]))'}
-        )
-        traces = await traces_handler({"service": service, "limit": 5})
-        logs = await logs_handler({"service": service, "max_results": 5})
-        return {"metrics": metrics, "traces": traces, "logs": logs}
-
-    async def investigate(_scenario: GoldenScenario) -> dict[str, object]:
-        task = build_incident_investigation_task(
-            scenario.symptom, model_id=args.model_id, scenario_id=scenario.scenario_id
-        )
-        result = await agent_sdk.run_agent_task(task, scenario_id=scenario.scenario_id)
-        return result.model_dump(mode="json")
-
-    try:
-        record, investigation = await run_scenario(
-            scenario,
-            injector=injector,
-            snapshot_fn=snapshot,
-            investigate_fn=investigate,
-            experiment_log_path=settings.data_dir / "incidents" / "experiments.jsonl",
-        )
-    finally:
-        for client in (jaeger, prometheus, opensearch, ofrep):
-            await client.aclose()
-    return {"record": record.model_dump(mode="json"), "investigation": investigation}
+    return {
+        "record": record.model_dump(mode="json"),
+        "investigation": result.model_dump(mode="json"),
+    }
 
 
 def _cmd_scenarios_run(args: argparse.Namespace) -> int:
@@ -900,6 +942,78 @@ def _cmd_scenarios_restore(args: argparse.Namespace) -> int:
     result = asyncio.run(_run_scenarios_restore(args))
     print(json.dumps(result, indent=2))
     return 0 if result["restoration_status"] == "restored" else 1
+
+
+async def _run_evaluate_run_scenarios(args: argparse.Namespace) -> list[dict[str, object]]:
+    """Scores one or all of Phase 5's golden scenarios (Phase 10) — real
+    `AffectedServiceMatch`/`RootCauseKeywordMatch`/`Cost`/`Latency` metrics against a
+    real investigation run, stored into `evaluation_runs` for regression tracking
+    when `settings.database_url` is configured (skipped otherwise, same optional-
+    infra posture as every other Postgres-backed feature in this project).
+    """
+
+    settings = get_settings()
+    scenario_ids = [args.scenario_id] if args.scenario_id else list(SCENARIOS_BY_ID)
+
+    eval_store: PostgresEvaluationStore | None = None
+    if settings.database_url is not None:
+        eval_store = PostgresEvaluationStore(str(settings.database_url))
+        await eval_store.connect()
+
+    reports: list[dict[str, object]] = []
+    try:
+        for scenario_id in scenario_ids:
+            try:
+                _record, task_id, result = await run_golden_scenario(
+                    scenario_id, settings=settings, model_id=args.model_id
+                )
+            except (AgentForgeError, TimeoutError) as exc:
+                # A named, already-documented failure mode (e.g. llama3.2:3b's own
+                # planning-reliability limitation, see docs/OTEL_DEMO.md) — reported
+                # as a scored miss for this one scenario rather than losing every
+                # other scenario's results in the same batch. `run_golden_scenario`'s
+                # own `finally` already guaranteed the fault was restored and the
+                # experiment record was logged before this exception reached here.
+                # `TimeoutError` is caught alongside `AgentForgeError` deliberately:
+                # it's a bare builtin (raised by `models.gateway.ModelGateway.
+                # _run_with_retry` once retries are exhausted), not a subclass, but
+                # is just as much an expected, already-documented failure mode for
+                # the local `llama3.2:3b` model under load as a `PlanningError` is —
+                # see the Ollama limitations note in docs/OTEL_DEMO.md.
+                reports.append(
+                    {
+                        "scenario_id": scenario_id,
+                        "task_id": None,
+                        "status": "error",
+                        "error": str(exc),
+                        "metrics": [],
+                    }
+                )
+                continue
+
+            metrics = await score_scenario_run(task_id, scenario_id, eval_store=eval_store)
+            reports.append(
+                {
+                    "scenario_id": scenario_id,
+                    "task_id": task_id,
+                    "status": result.status,
+                    "metrics": [m.model_dump(mode="json") for m in metrics],
+                }
+            )
+    finally:
+        if eval_store is not None:
+            await eval_store.aclose()
+    return reports
+
+
+def _cmd_evaluate_run_scenarios(args: argparse.Namespace) -> int:
+    configure_logging(get_settings())
+    if args.scenario_id is not None and args.scenario_id not in SCENARIOS_BY_ID:
+        print(json.dumps({"error": f"unknown scenario_id {args.scenario_id!r}"}, indent=2))
+        return 1
+    reports = asyncio.run(_run_evaluate_run_scenarios(args))
+    print(json.dumps(reports, indent=2))
+    return 0 if all(r["status"] == "done" for r in reports) else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1137,6 +1251,12 @@ def build_parser() -> argparse.ArgumentParser:
     agent_events_parser.add_argument("task_id")
     agent_events_parser.set_defaults(func=_cmd_agent_events)
 
+    agent_replay_parser = agent_subparsers.add_parser(
+        "replay", help="reconstruct a task's timeline from its stored event log alone (Phase 9)"
+    )
+    agent_replay_parser.add_argument("task_id")
+    agent_replay_parser.set_defaults(func=_cmd_agent_replay)
+
     agent_resume_parser = agent_subparsers.add_parser("resume", help="resume a non-terminal task")
     agent_resume_parser.add_argument("task_id")
     agent_resume_parser.set_defaults(func=_cmd_agent_resume)
@@ -1152,6 +1272,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent_approve_parser.add_argument("task_id")
     agent_approve_parser.set_defaults(func=_cmd_agent_approve)
+
+    agent_reject_parser = agent_subparsers.add_parser(
+        "reject", help="reject the pending write action for an awaiting-approval task"
+    )
+    agent_reject_parser.add_argument("task_id")
+    agent_reject_parser.set_defaults(func=_cmd_agent_reject)
 
     memory_parser = subparsers.add_parser(
         "memory", help="memory & context management subsystem (Phase 8)"
@@ -1253,6 +1379,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scenarios_restore_parser.add_argument("scenario_id")
     scenarios_restore_parser.set_defaults(func=_cmd_scenarios_restore)
+
+    evaluate_parser = subparsers.add_parser(
+        "evaluate",
+        help="score golden-scenario investigation runs for accuracy/cost/latency (Phase 10)",
+    )
+    evaluate_subparsers = evaluate_parser.add_subparsers(dest="evaluate_command", required=True)
+    evaluate_run_scenarios_parser = evaluate_subparsers.add_parser(
+        "run-scenarios", help="run and score one or all golden scenarios end to end"
+    )
+    evaluate_run_scenarios_parser.add_argument(
+        "--scenario-id", dest="scenario_id", default=None, help="omit to run every scenario"
+    )
+    evaluate_run_scenarios_parser.add_argument("--model-id", dest="model_id", required=True)
+    evaluate_run_scenarios_parser.set_defaults(func=_cmd_evaluate_run_scenarios)
 
     return parser
 

@@ -77,6 +77,20 @@ control for model-call variance) is decided at Phase 10 planning time, when we k
 actually practical to run repeatedly against real models without unbounded cost — not
 fixed here as an arbitrary number.
 
+**Decided at Phase 10/11 planning time** (this section updated once the decision was
+actually made, per this document's own rule): the evaluation set is exactly the 5 golden
+scenarios Phase 5 built (one per `FaultCategory`: `latency`, `failed_requests`,
+`resource_pressure`, `configuration_error`, `dependency_failure`) — "IncidentBench" in this
+project's own usage names this set, not a separate, larger benchmark. This is a genuinely
+small N; confidence intervals computed over it will be wide, and that is reported as a
+limitation, not smoothed over. `scenarios.dev_test_split` fixes a 3/2 dev/held-out-test
+split with no `FaultCategory` appearing in both: dev = `cartFailure` (failed_requests),
+`adHighCpu` (resource_pressure), `paymentUnreachable` (dependency_failure); held-out test =
+`imageSlowLoad` (latency), `productCatalogFailure` (configuration_error).
+`HeuristicAdaptivePolicy`'s thresholds and `LearnedRoutingPolicy`'s training only ever see
+dev-split traces; comparison numbers reported in `docs/RESEARCH_RESULTS.md` are computed on
+the held-out test split, per the honesty commitments below.
+
 ## Honesty commitments
 
 These are binding on how Phase 11 (and Phase 10's harness in general) gets reported:

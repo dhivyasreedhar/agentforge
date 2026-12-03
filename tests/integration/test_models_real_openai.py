@@ -1,7 +1,7 @@
 """Real calls against the live OpenAI API — skipped unless `OPENAI_API_KEY` is set.
-**Not run this session**: no key was configured in this environment (see
-docs/progress-log.md). This file exists so the adapter is verifiable the moment a
-real key is available, not so this session can claim it was verified live.
+Verified live in Phase 11, once a real key was configured (see
+docs/progress-log.md) — that run is what surfaced the real `max_tokens` vs.
+`max_completion_tokens` divergence fixed in `_openai_wire.py`/`openai.py`.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ async def test_real_chat_completion(settings: Settings, skip_unless_api_key: Non
         response = await gateway.complete(
             CompletionRequest(
                 messages=[CompletionMessage(role="user", content="Say exactly: hello world")],
-                model_id="gpt-6.2-astra",
+                model_id="gpt-5.4-mini",
                 max_tokens=20,
             )
         )

@@ -35,7 +35,7 @@ from agentforge.agents.strategies.planner_executor_verifier import (
     PlannerExecutorVerifierStrategy,
 )
 from agentforge.agents.strategies.react import ReActStrategy
-from agentforge.core.errors import PersistenceError
+from agentforge.core.errors import AgentForgeError, PersistenceError
 from agentforge.core.models import (
     AgentRunStatus,
     AgentState,
@@ -103,6 +103,16 @@ class AgentOrchestrator:
         )
         return await self._run(_task_from_state(state), state)
 
+    async def reject_step(self, task_id: str) -> AgentState:
+        state = await self._load_or_raise(task_id, "reject")
+        if state.status != "awaiting_approval":
+            return state
+        strategy = _STRATEGIES[state.strategy]
+        state = await strategy.reject_step(_task_from_state(state), state, self._deps)
+        if state.status in _TERMINAL_STATUSES and self._deps.memory is not None:
+            await self._write_episodic_summary(_task_from_state(state), state)
+        return state
+
     async def cancel(self, task_id: str) -> AgentState:
         state = await self._load_or_raise(task_id, "cancel")
         if state.status in _TERMINAL_STATUSES:
@@ -115,7 +125,21 @@ class AgentOrchestrator:
 
     async def _run(self, task: AgentTask, state: AgentState) -> AgentState:
         strategy = _STRATEGIES[task.strategy]
-        state = await strategy.run(task, state, self._deps)
+        try:
+            state = await strategy.run(task, state, self._deps)
+        except (AgentForgeError, TimeoutError) as exc:
+            # Found live (Phase 12): an uncaught strategy error used to leave the
+            # last checkpointed state (often still "running") stuck forever for any
+            # poller — a direct CLI caller sees the crash, but `GET /v1/agent-tasks/
+            # {id}` has no exception to show, just whatever was last saved. Persist
+            # a real terminal state before re-raising, so every caller, not just the
+            # one that happened to crash, sees the run actually ended.
+            state = state.model_copy(update={"status": "failed", "updated_at": datetime.now(UTC)})
+            await self._deps.checkpoint_store.save_state(state)
+            await emit(self._deps, build_event(task.task_id, "task_failed", f"run crashed: {exc}"))
+            if self._deps.memory is not None:
+                await self._write_episodic_summary(task, state)
+            raise
         if state.status in _TERMINAL_STATUSES and self._deps.memory is not None:
             await self._write_episodic_summary(task, state)
         return state
@@ -139,7 +163,8 @@ class AgentOrchestrator:
             raise PersistenceError(f"no checkpointed state for task {task_id!r} to {action}")
         return state
 
-    def build_result(self, state: AgentState) -> ExecutionResult:
+    @staticmethod
+    def build_result(state: AgentState) -> ExecutionResult:
         gaps = [step.step_id for step in state.plan.steps if step.status in ("failed", "skipped")]
         final_step = state.plan.steps[-1] if state.plan.steps else None
         answer = None
