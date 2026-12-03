@@ -133,17 +133,18 @@ Walkthrough, by subsystem boundary crossed:
    Tools don't know about the Model Gateway).
 5. **Orchestration → Memory**: every node's result is appended to the episodic record
    immediately; distilled semantic facts are written once, at run end. **Superseded by
-   the real Phase 8 implementation**: this sketch's `append_episodic`/`write_semantic`
-   signatures are the original Phase 0 design-only names — the real `MemoryStore` is a
-   generic CRUD+query protocol, and `AgentOrchestrator` (Phase 4) writes exactly one
-   episodic summary per task at terminal status via `MemoryManager.
+   the real memory-subsystem implementation**: this sketch's `append_episodic`/
+   `write_semantic` signatures are the original design-only names — the real
+   `MemoryStore` is a generic CRUD+query protocol, and `AgentOrchestrator` (the agent
+   engine) writes exactly one episodic summary per task at terminal status via
+   `MemoryManager.
    write_episodic_summary`, through the narrow `MemoryWriter` protocol, not every node's
    raw result. Semantic-fact distillation (a model deciding *what* to promote to a
    fact) stays a real `MemoryWritePolicy`-gated decision, not automatic per-node writes.
 6. **Orchestration → PostgreSQL**: the checkpoint after every node (Section 6 of
    `ARCHITECTURE.md`) — both the append-only event and the `run_state` snapshot write.
 7. **Orchestration → Observability**: structured events at run and node granularity,
-   published for live streaming (Phase 9) and available immediately for free from
+   published for live streaming and available immediately for free from
    `run_events` even before streaming exists.
 8. **Final report**: assembled from the Plan's final state + episodic memory; any node
    that ended `failed`/`skipped`, or a `budget_exhausted` run status, is included in the
@@ -151,7 +152,7 @@ Walkthrough, by subsystem boundary crossed:
 
 ## Evaluation-harness flow (cross-cutting, summarized)
 
-The Evaluation Harness (Phase 10) drives this same investigation flow, but: (a) the goal and
+The evaluation harness drives this same investigation flow, but: (a) the goal and
 plan are seeded from a `GoldenScenario` whose ground-truth root cause was manufactured via
 the feature-flag fault-injection tool (eval-mode-only, per `ARCHITECTURE.md` Section 8),
 and (b) the final report is scored against that ground truth and recorded, rather than

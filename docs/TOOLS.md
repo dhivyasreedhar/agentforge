@@ -1,6 +1,6 @@
 # Tool Execution Framework
 
-Built in Phase 2 (see `docs/ROADMAP.md`). A reusable, typed, asynchronous engine for
+See `docs/ROADMAP.md` for build history. A reusable, typed, asynchronous engine for
 registering and invoking tools of any kind, with permission enforcement, approval for
 write operations, idempotency, auditing, and explicit, grounded dependencies between
 tool calls. This document covers how to register a new tool, and the honesty caveats
@@ -25,7 +25,7 @@ src/agentforge/tools/            # the generic, tool-agnostic engine
     └── database_query.py
 
 src/agentforge/integrations/     # concrete, pre-registered tools built on the adapters
-├── knowledge_retrieval.py       # wraps Phase 6/7's retrieval stack
+├── knowledge_retrieval.py       # wraps the retrieval infrastructure's stack
 ├── github_search.py / github_issues.py / github_commits.py
 ├── postgres_query.py
 ├── source_code_search.py
@@ -122,7 +122,7 @@ producer's output field and a consumer's input field have the **same JSON type**
 
 This is explicitly **not** LLM- or embedding-based semantic matching. It is deterministic
 structural compatibility — the same honesty convention the project uses elsewhere (see
-Phase 7's rule-based query decomposition in `docs/RETRIEVAL_ANALYSIS.md`): a real,
+the retrieval infrastructure's rule-based query decomposition in `docs/RETRIEVAL_ANALYSIS.md`): a real,
 useful technique with a real ceiling. It will miss a genuine match between two
 differently-named fields that mean the same thing (`repo_name` vs. `repository`, unless
 added to the alias list), and it will never *invent* a connection you didn't ask for — the
@@ -134,8 +134,8 @@ between tool calls.
 
 - `ToolPermission.level` (`read_only`/`write`/`admin`) and `network_access`
   (`none`/`allow_list`/`unrestricted`, with `allowed_hosts`) describe what a tool is
-  allowed to do; every integration this phase is `read_only` with the real host it talks
-  to on its `allowed_hosts` list.
+  allowed to do; every integration shipped so far is `read_only` with the real host it
+  talks to on its `allowed_hosts` list.
 - `ToolPermission.requires_approval=True` means the executor calls an `ApprovalPolicy`
   before running the tool, unless the invocation was already `pre_approved`.
   `AutoDenyApprovalPolicy` (the default) denies everything — a write tool simply doesn't

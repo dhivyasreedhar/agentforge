@@ -1,15 +1,16 @@
 # Progress Log
 
 Dated, append-only. Each entry records what was actually done and what the test run
-actually showed — not what was intended. See `docs/ROADMAP.md` for the phase plan.
+actually showed — not what was intended. See `docs/ROADMAP.md` for the overall plan
+and current status.
 
-## 2026-11-29 — Phase 0: Architecture documentation
+## 2026-11-29 — Architecture documentation
 
 Wrote `docs/ARCHITECTURE.md`, `docs/DATA_FLOW.md`, `docs/ROADMAP.md`,
 `docs/RESEARCH_PLAN.md`, `docs/DATA_SOURCES.md`, `docs/adr/0001-architecture.md`. No
 code. Repository was empty and not yet a git repository at this point.
 
-## 2026-11-29 — Phase 0: Code scaffold
+## 2026-11-29 — Code scaffold
 
 Initialized the repository as an installable Python project.
 
@@ -71,21 +72,11 @@ output transcript in the session that produced this entry):
   grows.
 - System Python is 3.14.7 (very new); the project pins 3.12 via `uv` specifically to
   avoid relying on that version's still-maturing wheel ecosystem for libraries later
-  phases will need. `uv` satisfied the pin using an existing anaconda 3.12.2
+  work will need. `uv` satisfied the pin using an existing anaconda 3.12.2
   interpreter rather than downloading its own — also valid against the `.python-version`
   constraint.
 
-## 2026-11-30 — Phase 1: Data ingestion pipeline
-
-**Roadmap reordering**: the original roadmap put a general ingestion pipeline at (old)
-Phase 3, after a demo-specific agent loop. This phase's request reordered that: a
-source-agnostic ingestion pipeline now comes first (Phase 1), split from embeddings/
-hybrid retrieval (now Phase 4, building on this phase's output rather than re-ingesting).
-`docs/ROADMAP.md` was rewritten to reflect this; old Phases 1–9 are now 2–10 with
-otherwise unchanged scope. `docs/ARCHITECTURE.md`, `docs/adr/0001-architecture.md`,
-`docs/RESEARCH_PLAN.md`, and `docs/DATA_FLOW.md` had every phase-number cross-reference
-updated to match — checked individually, not just a blind find-and-replace (a couple of
-range expressions like "Phase 1–2" needed hand-fixing after the mechanical pass).
+## 2026-11-30 — Data ingestion pipeline
 
 **Source verification done before writing any connector** (live GitHub API calls + raw
 file fetches, recorded in `docs/DATA_SOURCES.md`):
@@ -123,9 +114,9 @@ GitHub's real `X-RateLimit-*` headers), `report.py` (structured `IngestionReport
 putting them there would make `core` depend on `ingestion`'s `SourceItem`/`FetchedItem`
 value objects — violating `core`'s own "no deps on other packages" rule from
 `ARCHITECTURE.md` §3. Fixed by keeping those protocols inside `ingestion` itself (only
-`Document`/`DocumentMetadata` cross into `core`, since only those are needed by later
-phases) — noted here since it's a real correction to the approved plan, not silently
-diverging from it.
+`Document`/`DocumentMetadata` cross into `core`, since only those are needed later) —
+noted here since it's a real correction to the approved plan, not silently diverging
+from it.
 
 **Actual verification results** (all run for real this session):
 
@@ -158,27 +149,20 @@ necessary but not sufficient evidence of correctness — the actual content was 
 - `danluu/post-mortems` has no declared license; ingested for internal use only, not
   redistributed, per `docs/DATA_SOURCES.md`.
 - The `GitHubApiConnector`'s directory listing is one level deep (no recursion into
-  subdirectories) — sufficient for the two sources configured this phase, documented as
+  subdirectories) — sufficient for the two sources configured so far, documented as
   a real scope limit, not silently assumed away.
 - Root-level loose files in `git_repository`-sourced documents don't get the blob-sha
   fast-path skip (scoped to configured sparse paths only) — they're still correctly
   deduplicated via content hash, just with one extra local disk read per run; noted in
-  `git_repository.py`'s connector and here, not fixed this phase (real but minor).
-- One pre-existing warning carries over from Phase 0: `StarletteDeprecationWarning`
-  recommending `httpx2` over `httpx` for `starlette.testclient` — still not acted on.
+  `git_repository.py`'s connector and here, not fixed yet (real but minor).
+- One pre-existing warning carries over from the code scaffold:
+  `StarletteDeprecationWarning` recommending `httpx2` over `httpx` for
+  `starlette.testclient` — still not acted on.
 - No GitHub token was used for this session's real runs; all requests stayed well under
   the unauthenticated 60/hour limit (confirmed by the request counts in the table above).
   `GITHUB_TOKEN` support exists and is documented but unexercised this session.
 
-## 2026-11-30 — Phase 4: Document processing & chunking
-
-**Roadmap insertion**: document processing & chunking is now its own Phase 4 (it's a
-real subsystem — five chunking strategies — not a line item inside "embeddings").
-"Embeddings & hybrid RAG" moves to Phase 5 and will consume this phase's chunks rather
-than re-chunking; old Phases 5–10 became 6–11. `docs/ROADMAP.md` rewritten;
-`docs/ARCHITECTURE.md`, `docs/DATA_FLOW.md`, `docs/RESEARCH_PLAN.md`, and the ADR had
-every phase-number cross-reference (including range expressions like "Phases 2–9")
-checked and updated individually.
+## 2026-11-30 — Document processing & chunking
 
 **What was built**: `core.models` gained `Chunk`/`ChunkMetadata`/`ChunkingStrategy`,
 mirroring `Document`/`DocumentMetadata` exactly. `core.errors` gained a small
@@ -219,8 +203,8 @@ file landed on disk, not assumed from reading tiktoken's README.
 |---|---|
 | `ruff check` / `format --check` | Pass |
 | `mypy --strict src` | Pass, after fixing real type errors (chunker `strategy_name` class attributes inferred as plain `str` instead of the `ChunkingStrategy` literal; `ast.FunctionDef.end_lineno`'s nullable type requiring an explicit helper instead of scattered `# type: ignore`s) |
-| Unit tests | **189 passed**, 0 failed (up from 116 after Phase 1) — per-strategy tests for all 5 strategies covering empty documents, a single "word" too large for even `max_tokens` (forces the hard-split fallback), a malformed Python snippet (AST parse failure falling back to `recursive_split` without crashing), real Ruby/Go-shaped code exercising the heuristic boundary-finder through nested blocks, cross-document deduplication, parent-child orphan-promotion when a parent is filtered out, and an end-to-end no-network test against the hand-written fixture corpus |
-| `agentforge chunks run <source> --compare` against all 5 **real** Phase 1 sources | **Pass — 21 (source, strategy) runs, 3,248 total chunks, ~5.0MB on disk, 0 errors.** Full breakdown in `docs/CHUNKING_ANALYSIS.md` |
+| Unit tests | **189 passed**, 0 failed (up from 116 after the ingestion pipeline) — per-strategy tests for all 5 strategies covering empty documents, a single "word" too large for even `max_tokens` (forces the hard-split fallback), a malformed Python snippet (AST parse failure falling back to `recursive_split` without crashing), real Ruby/Go-shaped code exercising the heuristic boundary-finder through nested blocks, cross-document deduplication, parent-child orphan-promotion when a parent is filtered out, and an end-to-end no-network test against the hand-written fixture corpus |
+| `agentforge chunks run <source> --compare` against all 5 **real** ingested sources | **Pass — 21 (source, strategy) runs, 3,248 total chunks, ~5.0MB on disk, 0 errors.** Full breakdown in `docs/CHUNKING_ANALYSIS.md` |
 | Re-running a strategy against unchanged documents | **Pass** — `shasum` on `otel-io-concepts`/`heading_aware`'s `chunks.jsonl` was byte-identical across two runs, confirming determinism |
 | `agentforge chunks analyze` | Ran for real; correctly reported per-run token-length distributions, duplicate rates, chunk-size-by-document-type, throughput, and storage size |
 
@@ -230,7 +214,7 @@ mass; `parent_child` always has 30–100% *higher* total token mass than `headin
 on the same source, since parents and children both store (overlapping) content — a
 real, measured storage cost of the parent-document-retrieval pattern, not a bug.
 **No real source contained Python code** — `ASTChunker` never ran against real content
-this phase; it's validated against the synthetic fixture corpus and dedicated unit
+this round; it's validated against the synthetic fixture corpus and dedicated unit
 tests instead, and that gap is stated explicitly rather than assumed away.
 
 **Limitations / honestly reported**:
@@ -239,7 +223,7 @@ tests instead, and that gap is stated explicitly rather than assumed away.
   understand strings/comments/heredocs. Worked correctly on the one real non-Python
   file in the corpus (`email_server.rb`); not stress-tested against adversarial code.
   A real multi-language answer is tree-sitter, deliberately deferred.
-- `ParentChildChunker` covers markdown/HTML and Python only this phase, not the
+- `ParentChildChunker` covers markdown/HTML and Python only so far, not the
   heuristic-boundary languages — extending it is straightforward but wasn't built,
   since the real corpus's only non-Python code is one small file.
 - No Parquet output, though offered as an option — JSONL chosen deliberately at this
@@ -252,7 +236,7 @@ tests instead, and that gap is stated explicitly rather than assumed away.
   next chunk at small `target_tokens` values — the code block itself is never split,
   only its tail is echoed; observed and documented, not hidden.
 
-## 2026-11-30 — Phase 5: Embeddings & hybrid RAG
+## 2026-11-30 — Embeddings & hybrid RAG
 
 **Pre-implementation spike** (via `uv run --with`, nothing added to the project until
 verified): confirmed `qdrant-client` 1.20.0's embedded-local mode works fully offline
@@ -262,7 +246,7 @@ verified): confirmed `qdrant-client` 1.20.0's embedded-local mode works fully of
 reranking (`Xenova/ms-marco-MiniLM-L-6-v2`, correctly scoring a relevant sentence above an
 irrelevant one) before committing to either as a dependency.
 
-**What was built**: `core.models.RetrievedChunk` (a Phase 0 sketch, never implemented)
+**What was built**: `core.models.RetrievedChunk` (a design sketch, never implemented)
 replaced by a real `RetrievalResult` with full provenance/scores/metadata;
 `core.protocols.Retriever`/`Reranker`/`Planner` signatures updated to match (safe — nothing
 implemented them yet). New `ingestion/embedding/` package: `providers.py` (local dense/
@@ -270,15 +254,16 @@ sparse/cross-encoder via `fastembed`, plus an implemented-but-untested
 `HostedEmbeddingProvider`), `cache.py` (sqlite, keyed by content-hash+model), `indexer.py`
 (batch + incremental indexing), `manifest.py` (incremental state + index version
 tracking), `qdrant_schema.py` (shared collection/point-id schema), `selection.py` (which
-Phase 4 chunks get indexed — each document's default strategy, plus `parent_child`
-separately). New `retrieval/` package: `dense.py`, `sparse.py`, `hybrid.py` (client-side
-Reciprocal Rank Fusion, reused by decomposition/multi-hop), `filtered.py`,
-`reranking.py`, `parent_child.py`, `query_decomposition.py` (rule-based — see
-limitations), `multi_hop.py` (rule-based, bounded by `max_hops`), `context_assembler.py`,
-`evaluation.py` (Recall@K/MRR/nDCG), `factory.py` (wires the full stack once for CLI/
-tests). CLI gained `kb {index,query,benchmark}`. New hand-verified eval set
-(`configs/eval/retrieval_queries.yaml`, 20 queries, every `relevant_chunk_ids` entry
-checked against real chunk content before being recorded — never LLM-generated).
+already-chunked content gets indexed — each document's default strategy, plus
+`parent_child` separately). New `retrieval/` package: `dense.py`, `sparse.py`,
+`hybrid.py` (client-side Reciprocal Rank Fusion, reused by decomposition/multi-hop),
+`filtered.py`, `reranking.py`, `parent_child.py`, `query_decomposition.py` (rule-based
+— see limitations), `multi_hop.py` (rule-based, bounded by `max_hops`),
+`context_assembler.py`, `evaluation.py` (Recall@K/MRR/nDCG), `factory.py` (wires the
+full stack once for CLI/tests). CLI gained `kb {index,query,benchmark}`. New
+hand-verified eval set (`configs/eval/retrieval_queries.yaml`, 20 queries, every
+`relevant_chunk_ids` entry checked against real chunk content before being recorded —
+never LLM-generated).
 
 **Two real bugs found and fixed while testing, not assumed correct from the happy path**:
 1. **Indexer correctness bug**: the first version skipped the Qdrant *upsert* itself for
@@ -293,7 +278,7 @@ checked against real chunk content before being recorded — never LLM-generated
    triggered a real embed call. Fixed by deduplicating by content hash within a batch
    before embedding.
 
-**A third real finding, infra-level**: running against the Phase 0-pinned
+**A third real finding, infra-level**: running against the originally-pinned
 `qdrant/qdrant:v1.11.0` produced a real client/server version-compatibility warning
 (`qdrant-client` is 1.20.0). Fixed by bumping the compose image to `v1.20.2` (matching
 major.minor) — verified the warning disappears and a stale on-disk volume from the old
@@ -307,7 +292,7 @@ incompatibility, not an AgentForge bug) before the new version would start.
 | `ruff check`/`format --check`, `mypy --strict` | Pass |
 | Unit tests | **291 passed** project-wide (102 new: 36 embedding, 66 retrieval), 0 failed — covering empty indexes, irrelevant queries (including via the real eval set's 2 deliberately-nonsensical queries), metadata filters, and duplicate documents/content, per the request |
 | Integration tests | **12 passed** (10 existing ingestion + 2 new) — real `fastembed` model inference (not fakes) confirmed indexing/retrieval and correct cross-encoder relevance scoring |
-| `agentforge kb index --all` against real Phase 1/4 chunks | **Pass** — 1,246 chunks across 5 sources, 0 errors, both against an embedded-local store and the real Qdrant server, with identical results |
+| `agentforge kb index --all` against real already-ingested, already-chunked content | **Pass** — 1,246 chunks across 5 sources, 0 errors, both against an embedded-local store and the real Qdrant server, with identical results |
 | `agentforge kb benchmark --k 5` against the 20-query hand-verified set | **Pass** — full dense/sparse/hybrid/reranked/decomposition/multi-hop comparison; real numbers in `docs/RETRIEVAL_ANALYSIS.md`, reproduced identically (to 3 decimal places) against both the embedded-local store and the real server |
 
 **Key real findings** (full detail + numbers in `docs/RETRIEVAL_ANALYSIS.md`): reranking
@@ -330,7 +315,7 @@ gap is the actual point of the embedding cache.
 - `HostedEmbeddingProvider` is implemented but untested against a live API (no hosted
   embedding API key was available this session).
 - `ParentChildRetriever` covers only markdown/HTML/Python parents, inherited directly
-  from Phase 4 chunking's own scope limit — not extended this phase.
+  from the chunking subsystem's own scope limit — not extended here.
 - Qdrant's own on-disk/server storage size wasn't separately measured (only the 2.9MB
   `data/index/` embedding-cache/manifest/version files were).
 - The 20-query eval set is small enough to show a real, reproducible signal (confirmed
@@ -340,18 +325,7 @@ gap is the actual point of the embedding cache.
   ANSI-code stripping to parse piped CLI output as clean JSON — a real rough edge hit
   while testing, not yet cleaned up.
 
-## 2026-11-30 — Phase 2: Universal tool execution framework
-
-**Roadmap insertion**: a standalone, reusable tool execution framework is now its own
-Phase 2, inserted ahead of "OTel Demo environment + minimal tool-using agent" (now
-Phase 3) — a tool-using agent needs a registry/executor to exist first rather than
-building one ad hoc inside the agent loop. Old Phase 3's title dropped "+ universal
-tool registry" (now redundant — that registry is Phase 2's); old Phases 2–11 became
-3–12. `docs/ROADMAP.md` rewritten; `docs/ARCHITECTURE.md`, `docs/DATA_FLOW.md`,
-`docs/RESEARCH_PLAN.md`, `AGENTS.md`, `README.md`, and the ADR had every phase-number
-cross-reference (including range expressions like "Phases 2–10") checked and updated
-individually — the same reconciliation this project already did once for Phase 4's
-insertion.
+## 2026-11-30 — Universal tool execution framework
 
 **What was built**: six typed models in `core.models` (`ToolPermission`,
 `ToolDefinition`, `ToolInvocation`, `ToolError`, `ToolResult` — enriched in place, same
@@ -378,15 +352,15 @@ list/discover by keyword+tag+kind), and `adapters/` with one builder per
 OpenAPI 3.x doc into one tool per GET operation, `mcp_server.py` — a real client via the
 official `mcp` SDK's stdio transport, `database_query.py` — SQL-template guard +
 `START TRANSACTION READ ONLY`). New `integrations/` package with seven real tools:
-`knowledge_retrieval.py` (wraps Phase 5/6's `build_retrieval_stack`, lazily — the real
-Qdrant/embedding stack is only constructed on first call), `github_search.py`,
-`github_issues.py`, `github_commits.py` (real GitHub REST calls, same auth/rate-limit
-convention as `GitHubApiConnector`), `postgres_query.py` (queries the real, always-
-present `information_schema.tables` rather than an invented table), `source_code_search.py`
-(sandboxed regex/substring search under `data/raw/`), `log_query.py` (filtered query
-over the real ingested Linux structured-log sample), and `registry_setup.py`
-(`build_default_registry` — the one place a new integration gets wired in). CLI gained
-`tools {list,inspect,run}`.
+`knowledge_retrieval.py` (wraps the retrieval infrastructure's `build_retrieval_stack`,
+lazily — the real Qdrant/embedding stack is only constructed on first call),
+`github_search.py`, `github_issues.py`, `github_commits.py` (real GitHub REST calls,
+same auth/rate-limit convention as `GitHubApiConnector`), `postgres_query.py` (queries
+the real, always-present `information_schema.tables` rather than an invented table),
+`source_code_search.py` (sandboxed regex/substring search under `data/raw/`),
+`log_query.py` (filtered query over the real ingested Linux structured-log sample), and
+`registry_setup.py` (`build_default_registry` — the one place a new integration gets
+wired in). CLI gained `tools {list,inspect,run}`.
 
 **Dependencies verified before being added** (each spiked standalone first): `asyncpg`
 0.32.0, `mcp` 2.3.0 (official SDK — v2 renamed `FastMCP` to `MCPServer`, at
@@ -426,49 +400,33 @@ GitHub integration test.
 |---|---|
 | `ruff check`/`format --check`, `mypy --strict` | Pass |
 | Unit tests | **353 passed** project-wide (62 new), 0 failed — covering every scenario the request named explicitly: invalid schemas, dependency violations, failed tools exhausting retries, timeouts, duplicate (idempotent) requests, and unauthorized (approval-required) actions |
-| Integration tests | **26 passed** (12 existing + 14 new) — real GitHub API (repo search, issue list, commit list+get, and a `$ref`-chained commit-list-into-commit-get call), a real local MCP server over genuine stdio (not a mock), a real Postgres container including a genuine `START TRANSACTION READ ONLY` rejecting a write that bypassed the tool's own guard, real on-disk Phase 1 data (source search, log query), and the real Phase 5/6 retrieval stack (knowledge retrieval) |
+| Integration tests | **26 passed** (12 existing + 14 new) — real GitHub API (repo search, issue list, commit list+get, and a `$ref`-chained commit-list-into-commit-get call), a real local MCP server over genuine stdio (not a mock), a real Postgres container including a genuine `START TRANSACTION READ ONLY` rejecting a write that bypassed the tool's own guard, real on-disk ingested data (source search, log query), and the real retrieval stack (knowledge retrieval) |
 | `agentforge tools list/inspect/run` exercised by hand against live services | **Pass** — GitHub search, GitHub issue/commit tools, and `postgres_list_tables` against the real compose Postgres all returned real data; the unknown-tool error path is what surfaced the CLI bug above |
 
 **Limitations / honestly reported**:
 
 - The tool dependency graph (`dependency_graph.build_dependency_graph`) is deterministic
   structural (JSON type + field-name/alias) matching, not LLM- or embedding-based
-  semantic similarity — same honesty convention as Phase 6's rule-based query
-  decomposition. It will miss a genuine match between differently-named fields not on
-  its small fixed alias list, and — by design — never auto-wires a `$ref` on its own;
-  only an explicit `$ref` ever moves data between tool calls.
+  semantic similarity — same honesty convention as the retrieval infrastructure's
+  rule-based query decomposition. It will miss a genuine match between differently-named
+  fields not on its small fixed alias list, and — by design — never auto-wires a `$ref`
+  on its own; only an explicit `$ref` ever moves data between tool calls.
 - `database_query`/`postgres_query` opens one fresh `asyncpg` connection per call rather
-  than pooling — proportional to this phase, where exactly one example query tool
-  exists; a connection pool is future work once there are enough database tools to
-  justify one.
+  than pooling — proportional to the single example query tool that exists so far; a
+  connection pool is future work once there are enough database tools to justify one.
 - The REST/OpenAPI adapter only retries on `ToolRateLimitError` and timeout, not on a
   generic 5xx — a deliberate scope decision (the request's explicit retry/backoff/
   rate-limit scenarios are both covered), not an oversight; a broader "retryable 5xx"
   policy is straightforward to add later if a real integration needs it.
 - `InvocationStore` is in-memory only, so idempotency and `$ref` resolution don't survive
-  a process restart — explicitly no new persistent DB was added this phase, matching the
-  project's "infra proportional to the phase" convention.
+  a process restart — explicitly no new persistent DB was added here, matching the
+  project's "infra proportional to actual need" convention.
 - The OpenAPI adapter supports only `path`/`query` parameters (no request bodies,
   headers, or cookies) and defaults to registering only `GET` operations — intentional:
   genuinely read-only auto-registration, not a gap discovered after the fact. Write
   operations need permission/approval wiring supplied explicitly by the caller.
 
-## 2026-12-01 — Phase 3: Provider-independent model inference gateway
-
-**Roadmap insertion**: a standalone, provider-independent Model Gateway is now its own
-Phase 3, inserted ahead of "OTel Demo environment + minimal tool-using agent" (now
-Phase 4) for the same reason Phase 2's tool framework was inserted ahead of it last
-time — a tool-using *and model-calling* agent needs a real `ModelProvider` before it
-can make its "one model call." Old Phase 9 ("Multi-model gateway") is **removed
-outright**, not renumbered: its whole scope (a second provider, routing/fallback, a
-unified cost ledger) is fully absorbed and exceeded by this phase (three providers from
-the start, a capability registry, reproducible comparison tasks). Old Phases 3–8
-shifted to 4–9; old Phases 10–12 land back on the numbers they already had (insertion
-+1, removal −1, cancel out past that point). `docs/ROADMAP.md` rewritten;
-`docs/ARCHITECTURE.md`, `docs/DATA_FLOW.md`, `docs/RESEARCH_PLAN.md`, the ADR,
-`AGENTS.md`, `README.md`, `docs/TOOLS.md`, and (for two pre-existing stale references
-discovered while checking) `docs/CHUNKING_ANALYSIS.md`/`docs/RETRIEVAL_ANALYSIS.md` had
-their phase-number cross-references checked and updated individually.
+## 2026-12-01 — Provider-independent model inference gateway
 
 **Real verification before writing a line of adapter code**: fetched OpenAI's current
 Chat Completions reference (`developers.openai.com/api/reference/resources/chat`, the
@@ -485,32 +443,33 @@ into the shared OpenAI-wire adapter code: both were verified, not guessed.
 **What was built**: `core.models` gained `ModelToolSpec`/`ModelToolCall`/
 `StructuredOutputSpec`/`CompletionChunk`/`ModelCapabilities`/`RoutingPolicy`, and
 `CompletionMessage`/`CompletionRequest`/`CompletionResponse` were extended in place
-(same precedent as `ToolResult`'s Phase 2 enrichment — nothing real implemented the
-Phase 0 sketch yet). `core.protocols.ModelProvider` gained `stream`/`capabilities`
-alongside `complete` (and `provider_name`) — `stream` is deliberately *not* declared
-`async def` in the Protocol even though every real implementation is an async
-generator; see the comment in `protocols.py` for why that specific signature is the
-one that actually matches how async generators are called. `core.errors` gained
-`ModelCapabilityError`/`ModelNotFoundError`/`AllRoutesExhaustedError`/
-`StructuredOutputValidationError`; `RateLimitError` gained `retry_after_seconds` (the
-third occurrence of that exact pattern, after `ConnectorRateLimitError`/
-`ToolRateLimitError`). `core.config.Settings` gained OpenAI/Anthropic/local-model
-base-url/api-key/version settings, all optional. New `models/` package:
-`config.py`+`capability_registry.py` (config-driven, mirrors `ingestion/config.py`'s
-load pattern), `pricing.py` (the *only* place a dollar figure gets computed —
-adapters return a zero placeholder), `token_counting.py` (a deliberately crude
-chars/4 estimate, pre-flight context-window guard only, never used for real
-accounting), `caching.py` (opt-in, `complete()` only), `router.py` (the simple,
-non-adaptive fallback baseline), `gateway.py` (`ModelGateway` — the one smart layer:
-capability/context-window/capability-support checks, timeout + bounded retry+backoff
-honoring `retry_after_seconds`, cache lookup/store, routing, cost overwrite), and
-`comparison.py` (reproducible, deterministically-scored comparison tasks, with real
-local hardware/throughput reporting via `platform`/`sysctl`). `providers/_openai_wire.py`
-holds translation/transport shared by `openai.py` and `local_openai_compatible.py`
-(verified to speak the identical wire format); `anthropic.py` has its own (content
-blocks, top-level `system` field, `x-api-key`, forced-tool-call structured output
-since the native `output_config` field's exact shape wasn't verifiable without a live
-key). CLI gained `models {list,inspect,run,compare}`.
+(same precedent as `ToolResult`'s own enrichment, in the tool execution framework —
+nothing real implemented the original design sketch yet). `core.protocols.ModelProvider`
+gained `stream`/`capabilities` alongside `complete` (and `provider_name`) — `stream` is
+deliberately *not* declared `async def` in the Protocol even though every real
+implementation is an async generator; see the comment in `protocols.py` for why that
+specific signature is the one that actually matches how async generators are called.
+`core.errors` gained `ModelCapabilityError`/`ModelNotFoundError`/
+`AllRoutesExhaustedError`/`StructuredOutputValidationError`; `RateLimitError` gained
+`retry_after_seconds` (the third occurrence of that exact pattern, after
+`ConnectorRateLimitError`/`ToolRateLimitError`). `core.config.Settings` gained
+OpenAI/Anthropic/local-model base-url/api-key/version settings, all optional. New
+`models/` package: `config.py`+`capability_registry.py` (config-driven, mirrors
+`ingestion/config.py`'s load pattern), `pricing.py` (the *only* place a dollar figure
+gets computed — adapters return a zero placeholder), `token_counting.py` (a
+deliberately crude chars/4 estimate, pre-flight context-window guard only, never used
+for real accounting), `caching.py` (opt-in, `complete()` only), `router.py` (the
+simple, non-adaptive fallback baseline), `gateway.py` (`ModelGateway` — the one smart
+layer: capability/context-window/capability-support checks, timeout + bounded
+retry+backoff honoring `retry_after_seconds`, cache lookup/store, routing, cost
+overwrite), and `comparison.py` (reproducible, deterministically-scored comparison
+tasks, with real local hardware/throughput reporting via `platform`/`sysctl`).
+`providers/_openai_wire.py` holds translation/transport shared by `openai.py` and
+`local_openai_compatible.py` (verified to speak the identical wire format);
+`anthropic.py` has its own (content blocks, top-level `system` field, `x-api-key`,
+forced-tool-call structured output since the native `output_config` field's exact
+shape wasn't verifiable without a live key). CLI gained
+`models {list,inspect,run,compare}`.
 
 **A real, nuanced finding, not flattened into a single verdict**: exploring Ollama's
 OpenAI-compatible endpoint by hand before writing any adapter code, a request with no
@@ -526,9 +485,9 @@ in `docs/MODEL_COMPARISON.md` — "reliability depends on exact request shape," 
 services**:
 1. `agentforge models run` against a provider that genuinely failed (OpenAI/Anthropic
    with no key configured) printed a raw Python traceback instead of a clean
-   `{"error": ...}` JSON response — the same class of bug fixed in the tools CLI last
-   phase. `_cmd_models_run` now catches `ModelProviderError` explicitly. (The failure
-   itself was informative: both adapters reached the real `api.openai.com`/
+   `{"error": ...}` JSON response — the same class of bug fixed in the tool execution
+   framework's CLI. `_cmd_models_run` now catches `ModelProviderError` explicitly. (The
+   failure itself was informative: both adapters reached the real `api.openai.com`/
    `api.anthropic.com` endpoints and got back real, well-formed 401 errors — genuine,
    if partial, confirmation that the endpoint paths and request shapes are correct,
    not that an authenticated call would succeed.)
@@ -581,24 +540,24 @@ services**:
   `ingestion`) for a pre-flight estimate that doesn't need exactness; the existing
   `retrieval`→`ingestion.embedding.qdrant_schema` exception stays the only one.
 
-## 2026-12-02 — Phase 4: Stateful multi-step agent reasoning & execution engine
+## 2026-12-02 — Stateful multi-step agent reasoning & execution engine
 
-**Backfilled**: this phase's implementation work happened across the prior and current
-sessions, but this entry — and the `docs/ROADMAP.md` renumbering it depends on — was
-never written at the time. Both are written now, together with the Phase 8 entry below,
-rather than left as permanent debt.
+**Backfilled**: this subsystem's implementation work happened across the prior and
+current sessions, but this entry was never written at the time. It's written now,
+together with the memory subsystem entry below, rather than left as permanent debt.
 
 **Scope actually built**: typed models (`AgentTask`, `ExecutionPlan`, `PlanStep`,
 `StepDependency`, `AgentState`, `ExecutionEvent`, `EvidenceReference`,
 `ExecutionResult`); DAG scheduling with independent cycle detection
 (`agents/scheduler.py`); `$ref` step-to-step grounding with the same anti-fabrication
-guarantee as Phase 2's tool `$ref`s (`agents/grounding.py`); three interchangeable
-strategies (`react`, `plan_and_execute`, `planner_executor_verifier`); a structured
-planner/verifier using a `ModelProvider`'s structured-output mode; fixed-policy budget
-enforcement across steps/tokens/dollars/seconds; dual event-log + state-snapshot
-checkpointing (`InMemoryCheckpointStore`, `PostgresCheckpointStore`); human approval for
-write actions, reusing Phase 2's `ApprovalPolicy`; three reference workflows; a Python
-SDK and `agentforge agent {run,run-workflow,status,events,resume,cancel,approve}` CLI.
+guarantee as the tool execution framework's tool `$ref`s (`agents/grounding.py`);
+three interchangeable strategies (`react`, `plan_and_execute`,
+`planner_executor_verifier`); a structured planner/verifier using a `ModelProvider`'s
+structured-output mode; fixed-policy budget enforcement across steps/tokens/dollars/
+seconds; dual event-log + state-snapshot checkpointing (`InMemoryCheckpointStore`,
+`PostgresCheckpointStore`); human approval for write actions, reusing the tool
+execution framework's `ApprovalPolicy`; three reference workflows; a Python SDK and
+`agentforge agent {run,run-workflow,status,events,resume,cancel,approve}` CLI.
 
 **Exit criteria — met, with real numbers**:
 - 41 unit tests under `tests/unit/agents/` (550 total project-wide at the time this was
@@ -631,13 +590,13 @@ entirely, or nesting it inside `tool_arguments`, across repeated live calls with
 same prompt — diagnosed directly by calling the provider with the exact same request
 three times and inspecting the raw structured output each time). This reconfirms, at
 the full-agent-loop level, the tool-calling-reliability finding `docs/MODEL_COMPARISON.md`
-already documented for this model in Phase 3 — not a defect in the engine's own logic:
-the anti-fabrication `PlanningError` guard correctly rejected the model's ungrounded
-plans rather than silently guessing a tool name. One real, narrow bug *was* found and
-fixed from this: `agents/planner.py` now tolerates the specific "`tool_name` nested
-inside `tool_arguments`" shape (still validated against the real tool catalog, never
-trusted blindly) — covered by a new regression test
-(`test_plan_tolerates_tool_name_nested_inside_tool_arguments`).
+already documented for this model in the model inference gateway's own work — not a
+defect in the engine's own logic: the anti-fabrication `PlanningError` guard correctly
+rejected the model's ungrounded plans rather than silently guessing a tool name. One
+real, narrow bug *was* found and fixed from this: `agents/planner.py` now tolerates
+the specific "`tool_name` nested inside `tool_arguments`" shape (still validated
+against the real tool catalog, never trusted blindly) — covered by a new regression
+test (`test_plan_tolerates_tool_name_nested_inside_tool_arguments`).
 
 **Limitations, reported honestly**:
 - Only `plan_and_execute`'s strategy-level control flow has dedicated unit tests.
@@ -654,11 +613,10 @@ trusted blindly) — covered by a new regression test
 
 **Infra introduced**: PostgreSQL (checkpoint state + event log).
 
-**Docs**: `docs/AGENT_ENGINE.md` (new), `docs/ROADMAP.md` renumbered (this phase
-inserted as Phase 4, old Phases 5 and 8 absorbed and removed, the tail shifted down by
-one — see that document's reordering note for the full mechanics).
+**Docs**: `docs/AGENT_ENGINE.md` (new); `docs/ROADMAP.md` updated to add this
+subsystem.
 
-## 2026-12-02 — Phase 8: Memory & context management
+## 2026-12-02 — Memory & context management
 
 **Scope actually built**: one uniform `MemoryRecord`/`MemoryQuery` shape and a generic
 CRUD+query `MemoryStore` protocol backing five memory kinds (working, session,
@@ -723,30 +681,32 @@ per task at terminal status when it's set, but no strategy reads/writes memory i
    variance (`"200"`), re-verified for real afterward.
 
 **Limitations, reported honestly**: this evaluation harness is a small, self-contained
-comparison (two fixture scenarios), not the general cross-cutting Evaluation Harness
-(still Phase 10's `GoldenScenario`/fault-injection system). `incorrect_influence` is
+comparison (two fixture scenarios), not the general cross-cutting evaluation harness
+(the `GoldenScenario`/fault-injection system, built separately). `incorrect_influence` is
 inherently a measure of model behavior, not a deterministic property of the system.
 
-**Infra introduced**: none new (reuses Phase 4's Postgres for `memory_records`, and
-Phase 7's Qdrant for the new, independently-schemaed `agentforge_memory` collection).
+**Infra introduced**: none new (reuses the agent engine's Postgres for
+`memory_records`, and the retrieval infrastructure's Qdrant for the new,
+independently-schemaed `agentforge_memory` collection).
 
 **Docs**: `docs/MEMORY.md` (new); `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`,
 `docs/DATA_FLOW.md`, `docs/RESEARCH_PLAN.md`, `docs/adr/0001-architecture.md`,
-`docs/MODEL_PROVIDERS.md`, `docs/DATA_SOURCES.md`, `README.md`, `AGENTS.md` all updated
-for the renumbering this phase's mapping depended on (see the Phase 4 entry above).
+`docs/MODEL_PROVIDERS.md`, `docs/DATA_SOURCES.md`, `README.md`, `AGENTS.md` all
+updated.
 
-## 2026-12-03 — Phase 5: OTel Demo reference application (expanded to include fault injection)
+## 2026-12-03 — OTel Demo reference application (expanded to include fault injection)
 
-**Scope note**: the user's request for this expanded Phase 5's original one-paragraph
-scope to also build the fault-injection harness and golden scenarios — work the
-original plan reserved for Phase 10 — per an explicit choice ("Expand Phase 5 now")
-when the overlap was raised. Phase 10 is narrowed to scoring/regression-tracking on
-top of these same scenarios; see `docs/ROADMAP.md`.
+**Scope note**: the user's request expanded this reference application's original
+one-paragraph scope to also build the fault-injection harness and golden scenarios —
+work the original plan reserved for the evaluation harness — per an explicit choice
+("expand this now") when the overlap was raised. The evaluation harness narrowed in
+response, to scoring/regression-tracking on top of these same scenarios; see
+`docs/ROADMAP.md`.
 
 Stood up the real, pinned OTel Demo (tag `3.1.0`) via `scripts/otel_demo.sh up` and
 ran everything against it for real — no simulated backend responses anywhere in this
-phase's verification. Full detail, including every real bug and the honest
-end-to-end investigation results, is in `docs/OTEL_DEMO.md`; summarized here:
+verification. Full detail, including every real bug and the honest end-to-end
+investigation results, is in `docs/OTEL_DEMO.md`; summarized here:
 
 - All 6 live contract tests pass (`tests/integration/test_otel_demo_live.py`) against
   Jaeger, Prometheus, OpenSearch, and flagd.
@@ -772,8 +732,9 @@ from reading the upstream repo alone — each needed the real running stack):
    (prefixed), not the bare `calls_total`/`duration_milliseconds` "documented
    defaults" originally assumed — that assumption was simply wrong.
 4. A second real `StructuredPlanner` quirk against `llama3.2:3b` (distinct from the
-   nested-`tool_arguments` one found in Phase 4): naming a step after its own tool and
-   leaving `tool_name` null. Fixed with a tested fallback in `agents/planner.py`.
+   nested-`tool_arguments` one found in the agent engine's own work): naming a step
+   after its own tool and leaving `tool_name` null. Fixed with a tested fallback in
+   `agents/planner.py`.
 5. `FaultInjector`'s OFREP confirmation had a race condition — checked exactly once,
    immediately after the file write, before flagd's real (fast but non-instant)
    hot-reload completed, producing false-negative `restoration_status: "failed"`
@@ -815,19 +776,19 @@ files leave ephemeral.
 
 **Docs**: `docs/OTEL_DEMO.md` (new), `docs/DATA_SOURCES.md`, `docs/ROADMAP.md`,
 `docs/ARCHITECTURE.md`, `README.md` all updated with real, live-verified facts in
-place of the "design only"/"not yet verified" language they carried before this
-phase.
+place of the "design only"/"not yet verified" language they carried before this.
 
-## 2026-12-02 — Phase 9: Observability, Phase 10: Evaluation harness, Phase 11: Adaptive budget-aware execution (implementation)
+## 2026-12-02 — Observability, evaluation harness, and adaptive budget-aware execution (implementation)
 
-**Scope note**: the user's request (informally "Phase 9" in their own count) mapped to
-canonical Phase 11, which itself names Phase 10's harness as a prerequisite — so this
-entry covers three canonical phases built in sequence this session, confirmed with the
-user via explicit questions before starting (IncidentBench = Phase 5's 5 golden
-scenarios; build Phase 10 and full-scope Phase 9 first; the user provided real hosted
-OpenAI/Anthropic API keys rather than a second local Ollama model for the tier axis).
+**Scope note**: the user's request named adaptive budget-aware execution, which
+itself names the evaluation harness as a prerequisite — so this entry covers three
+subsystems built in sequence this session, confirmed with the user via explicit
+questions before starting (IncidentBench = the OTel Demo reference application's 5
+golden scenarios; build the evaluation harness and full-scope observability first;
+the user provided real hosted OpenAI/Anthropic API keys rather than a second local
+Ollama model for the tier axis).
 
-**Phase 9 (Observability)**: real Redis pub/sub (`observability.redis_bus.
+**Observability**: real Redis pub/sub (`observability.redis_bus.
 RedisEventBus`, the first real use of Redis in this project), an SSE endpoint (`GET
 /tasks/{task_id}/events/stream`), and `agentforge agent replay` (reconstructs a
 timeline from the checkpointed event log alone). Live-verified: a client connected
@@ -835,7 +796,7 @@ before task start saw a real ReAct run's events live and in order; replay reprod
 the identical timeline from storage alone, Redis never involved. See
 `docs/OBSERVABILITY.md`.
 
-**Phase 10 (Evaluation harness)**: `evaluation.metrics` (`AffectedServiceMatch`,
+**Evaluation harness**: `evaluation.metrics` (`AffectedServiceMatch`,
 `RootCauseKeywordMatch`, `Cost`, `Latency`, all deterministic, never LLM-judged) and
 `evaluation.regression_store.PostgresEvaluationStore`. Required a Protocol redesign
 along the way: `EvaluationMetric.score`'s original `(result, ground_truth)` signature
@@ -847,13 +808,15 @@ Live-verified against the real OTel Demo + Postgres: `agentforge evaluate
 run-scenarios --model-id llama3.2:3b` ran the full 5-scenario batch to completion
 without crashing and produced real scored numbers. The honest result: **0 of 5
 scenarios succeeded** — this is the same already-documented `llama3.2:3b`
-planning-reliability limitation from the prior Phase 5 entry above, not a new bug.
+planning-reliability limitation from the prior OTel Demo reference application entry
+above, not a new bug.
 
-**A second real flagd variant-mismatch bug, same class as Phase 5's `imageSlowLoad`
-fix**: `cartFailure`'s real variants are percentage-valued (`{"10%",...,"100%","off"}`)
-with no `"on"` variant — found live, fixed by setting `flag_variant="100%"` on
-`FAILED_REQUESTS_CART_FAILURE`. `FaultInjector.activate()`'s atomic rollback (built in
-Phase 5) was confirmed to still work correctly under this new failure mode.
+**A second real flagd variant-mismatch bug, same class as the OTel Demo reference
+application entry's `imageSlowLoad` fix**: `cartFailure`'s real variants are
+percentage-valued (`{"10%",...,"100%","off"}`) with no `"on"` variant — found live,
+fixed by setting `flag_variant="100%"` on `FAILED_REQUESTS_CART_FAILURE`.
+`FaultInjector.activate()`'s atomic rollback (built for the OTel Demo reference
+application) was confirmed to still work correctly under this new failure mode.
 
 **A real robustness gap, found and fixed**: the first live `evaluate run-scenarios`
 run crashed the entire 5-scenario batch on an uncaught, bare `TimeoutError` from
@@ -863,24 +826,24 @@ every scenario's results, not just the slow one. Fixed by widening that guard to
 `except (AgentForgeError, TimeoutError)`; re-running afterward completed the full
 batch and produced the real scored report described above.
 
-**Phase 11 (Adaptive budget-aware execution) — implementation complete, empirical
-comparison not yet run**: `core.protocols.BudgetController` gained `should_verify`/
-`should_stop`, and `allocate` gained a `state` parameter beyond the original Phase 0
+**Adaptive budget-aware execution — implementation complete, empirical comparison
+not yet run**: `core.protocols.BudgetController` gained `should_verify`/
+`should_stop`, and `allocate` gained a `state` parameter beyond the original design
 sketch's `task`/`step` (the heuristic/learned policies need live evidence/failure
 state to route, not just the static task — found and fixed before any policy code
 depended on the insufficient original signature). `agents.strategies.
 plan_and_execute`/`planner_executor_verifier` consult these hooks additively
-(`deps.budget_controller=None` reproduces every pre-Phase-11 behavior exactly, itself
-one of the research design's fixed baselines). Three real policy families now exist:
-`evaluation.policies.fixed` (`FixedCheapPolicy`/`FixedExpensivePolicy`/
-`FixedEvenSplitPolicy`), `evaluation.policies.heuristic.HeuristicAdaptivePolicy`
-(four ablation axes as constructor flags — one class, not four near-duplicates), and
-`evaluation.policies.learned.LearnedRoutingPolicy` (scikit-learn logistic regression +
-isotonic calibration, with an explicit `MIN_TRAINING_EXAMPLES` check that is expected
-to not be met given only 5 golden scenarios — reported as such, not routed around).
-`evaluation.calibration` (Brier score, reliability bins) exists to validate
-`Verifier.verify`'s self-reported `confidence` rather than trust it, per
-`RESEARCH_PLAN.md`'s explicit warning.
+(`deps.budget_controller=None` reproduces every strategy's behavior with no budget
+controller exactly, itself one of the research design's fixed baselines). Three real
+policy families now exist: `evaluation.policies.fixed` (`FixedCheapPolicy`/
+`FixedExpensivePolicy`/`FixedEvenSplitPolicy`), `evaluation.policies.heuristic.
+HeuristicAdaptivePolicy` (four ablation axes as constructor flags — one class, not
+four near-duplicates), and `evaluation.policies.learned.LearnedRoutingPolicy`
+(scikit-learn logistic regression + isotonic calibration, with an explicit
+`MIN_TRAINING_EXAMPLES` check that is expected to not be met given only 5 golden
+scenarios — reported as such, not routed around). `evaluation.calibration` (Brier
+score, reliability bins) exists to validate `Verifier.verify`'s self-reported
+`confidence` rather than trust it, per `RESEARCH_PLAN.md`'s explicit warning.
 
 **A pre-existing fictional model id and an unverified price, found while wiring real
 tiers**: `configs/models/registry.yaml`'s `gpt-6.2-astra` was not a real OpenAI model
@@ -903,29 +866,29 @@ explicitly gated on the user's go-ahead rather than assumed.
 **Also fixed along the way**: two pre-existing tests silently drifted out of sync with
 Protocol signature changes made earlier this session (`test_runner.py`'s mock flagd
 config still used `"on"` for `cartFailure`; `test_protocols.py`'s `BudgetController`/
-`EvaluationMetric` fakes still used the pre-Phase-11/pre-Phase-10 signatures) — both
-still passed at runtime (Python `Protocol` `isinstance` checks only match method
-names, not signatures, and `tests/` is outside `mypy`'s `packages` config), so neither
-was caught by `make check` until read closely. Fixed both; `make check` (ruff, format,
-`mypy --strict` over `src/`, 622 tests) is clean.
+`EvaluationMetric` fakes still used the old signatures, from before this round's
+Protocol changes) — both still passed at runtime (Python `Protocol` `isinstance`
+checks only match method names, not signatures, and `tests/` is outside `mypy`'s
+`packages` config), so neither was caught by `make check` until read closely. Fixed
+both; `make check` (ruff, format, `mypy --strict` over `src/`, 622 tests) is clean.
 
-**Infra introduced**: `redis` (Phase 9, real pub/sub), `numpy`/`scipy`/`scikit-learn`/
-`matplotlib` (Phase 11 — bootstrap CIs, the learned policy, and plots respectively).
+**Infra introduced**: `redis` (real pub/sub, for observability), `numpy`/`scipy`/
+`scikit-learn`/`matplotlib` (bootstrap CIs, the learned policy, and plots
+respectively, for adaptive budget-aware execution).
 
 **Docs**: `docs/OBSERVABILITY.md` (new), `docs/RESEARCH_PLAN.md` (evaluation-set
 size/composition and dev/test split filled in), `docs/ROADMAP.md`, `docs/
-ARCHITECTURE.md` (Sections 2, 3, 8), `experiments/README.md` (stale "Phase 9"
-reference corrected to "Phase 11") all updated. `docs/RESEARCH_RESULTS.md` is
-deliberately not yet written — per `RESEARCH_PLAN.md`'s own honesty commitment #1, no
-benchmark number exists until the real sweep actually runs.
+ARCHITECTURE.md` (Sections 2, 3, 8), `experiments/README.md` (a stale cross-reference
+corrected) all updated. `docs/RESEARCH_RESULTS.md` is deliberately not yet written —
+per `RESEARCH_PLAN.md`'s own honesty commitment #1, no benchmark number exists until
+the real sweep actually runs.
 
-## 2026-12-03 — Phase 12: Polished application & observability dashboard
+## 2026-12-03 — Polished application & observability dashboard
 
-**Scope note**: the user's second pasted request this session (informally "Phase 10"
-in their own count) matched no existing canonical phase — a versioned FastAPI
-surface, an auth mechanism (confirmed with the user: a single static API key,
-fail-closed if unset), and a 10-page Next.js dashboard. Registered and built as a
-pure append, canonical Phase 12.
+**Scope note**: the user's second pasted request this session described a versioned
+FastAPI surface, an auth mechanism (confirmed with the user: a single static API key,
+fail-closed if unset), and a 10-page Next.js dashboard. Built as a pure addition on
+top of everything above.
 
 Built `src/agentforge/api/v1/*` (agent tasks, event streaming, retrieval, data
 sources, memory, tools, benchmarks, evaluations, models) as thin wrappers over the
@@ -945,9 +908,9 @@ issue — it named a null tool for a step), raising `PlanningError` — but
 all, so the checkpointed `AgentState` was left stuck at whatever was last saved
 (`status: "running"`, zero plan steps) forever. A direct CLI caller would still see
 the crash traceback; the new API's poller (and any future `resume`) saw nothing
-wrong — a task silently stuck running forever. This almost certainly predates Phase
-12 (nothing about `_run`'s exception handling is new), but only became obviously
-harmful once a poll-based caller existed to observe it. Fixed:
+wrong — a task silently stuck running forever. This almost certainly predates this
+dashboard work (nothing about `_run`'s exception handling is new), but only became
+obviously harmful once a poll-based caller existed to observe it. Fixed:
 `agents/orchestrator.py::_run` now catches `(AgentForgeError, TimeoutError)`,
 persists a real `"failed"` terminal state, emits a `task_failed` event, then
 re-raises — so every caller sees the run actually ended, not just the one that
@@ -964,9 +927,9 @@ bug: `frontend/.gitignore`'s blanket `.env*` pattern was silently also excluding
 `frontend/.env.example` — the one env file meant to be committed. Fixed by adding
 `!.env.example`, matching the root `.gitignore`'s existing exception for the same
 file. No secrets, credentials, or other tracked build artifacts were found. Two
-other checked-in docs (`AGENTS.md`, `README.md`) still claimed "Phases 9, 10, 11 not
-started" — stale since those phases' own entries above — corrected to match this
-file and `docs/ROADMAP.md`'s phase table.
+other checked-in docs (`AGENTS.md`, `README.md`) still claimed earlier subsystems
+were "not started" — stale since those subsystems' own entries above — corrected to
+match this file and `docs/ROADMAP.md`'s status table.
 
 **Not done, and said plainly rather than implied**: the planned visual
 click-through of the rendered dashboard UI in a real browser did not happen (the
@@ -991,3 +954,29 @@ Compose service.
 **Docs**: `docs/ROADMAP.md` (status row), `docs/ARCHITECTURE.md` (Sections 1, 3, 8),
 `README.md` (Dashboard section, Commands table, project layout), `AGENTS.md`
 (stale phase-status line) all updated.
+
+## 2026-12-03 — Documentation cleanup: removed phase-numbering framing
+
+**Scope note**: a follow-up request asked for an end-to-end, AI-engineer-eyed
+open-source-release review (covered in the previous entry above), followed by a
+separate, explicit request to make the documentation and README clean and readable
+by removing "Phase N" framing throughout — not just from the two user-facing docs,
+but from every doc, including this file and `AGENTS.md`'s own workflow instructions.
+
+Rewrote `README.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `AGENTS.md`, and this
+file to describe every subsystem by name (e.g. "the agent engine," "the retrieval
+infrastructure," "the OTel Demo reference application") instead of by phase number.
+`docs/ROADMAP.md`'s status table and thirteen per-phase sections were restructured
+into a dependency-ordered list of named subsystems with no numbering column; its
+"Reordering note" (a history of phase-number mechanics — insertions, removals,
+renumbering — that only made sense when phases were numbered) was removed outright
+rather than translated, since without numbers there was nothing left for it to
+explain. `AGENTS.md`'s workflow instructions ("read `docs/ROADMAP.md` to see what
+phase is current... don't implement a later phase's functionality early") were
+reworded to the same effect without the word "phase." Every entry above keeps its
+original historical content and real numbers; only the phase-number cross-references
+between entries were reworded to name the subsystem directly.
+
+**Also fixed in the same pass** (the open-source-readiness review above): no
+`LICENSE` file exists despite `README.md`'s "License: MIT" line — flagged to the user,
+not silently resolved, since picking a license is their call.

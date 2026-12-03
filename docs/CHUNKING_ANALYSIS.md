@@ -2,8 +2,8 @@
 
 Every number in this document comes from actually running
 `agentforge chunks run <source> --compare` and `agentforge chunks analyze` against
-the five sources Phase 1 ingested (`data/processed/*/documents.jsonl`, still on disk
-from that phase — chunking needed zero new network access) and from the no-network
+the five sources the ingestion pipeline ingested (`data/processed/*/documents.jsonl`,
+still on disk from that run — chunking needed zero new network access) and from the no-network
 fixture corpus (`tests/fixtures/sample_corpus/`). Reproduce with:
 
 ```bash
@@ -61,8 +61,8 @@ chunking is deterministic, as it should be for something with no model calls in 
   59,529 tokens (`parent_child`) — a real, measured ~74% storage overhead for the
   parent-document-retrieval pattern. That overhead buys retrieval-time flexibility
   (search the small children, return the larger parent for context); it is a genuine
-  cost, not a rounding artifact, and should be weighed against it when this phase's
-  output is consumed by Phase 7's embeddings.
+  cost, not a rounding artifact, and should be weighed against it when this output
+  is consumed by the retrieval infrastructure's embeddings.
 - **Strategy applicability varies the "documents processed" count sharply** —
   `loghub-linux-sample` has 4 documents (one markdown README, one `.log`, two `.csv`),
   so `heading_aware`/`parent_child` only ever touch the 1 markdown document (3 skipped
@@ -75,10 +75,10 @@ chunking is deterministic, as it should be for something with no model calls in 
   surrounding Sinatra-route/require boilerplate (458 tokens, one ungrouped chunk). This
   worked on the first real run against real code, not just the synthetic fixture.
 
-## A real limitation surfaced during this phase, not assumed
+## A real limitation surfaced during this work, not assumed
 
 **None of the five real ingested sources contain Python source code** — `ASTChunker`
-never ran against real content this phase; `applicable_strategies` correctly never
+never ran against real content; `applicable_strategies` correctly never
 selected it for any of the 55 real documents. It is validated against
 `tests/fixtures/sample_corpus/src/widget_store.py` (a hand-written module with a
 function and a two-method class) in `tests/unit/ingestion/test_sample_corpus_chunking.py`,
@@ -94,9 +94,9 @@ real-Python rather than silently assumed to work the same way.
   doesn't understand strings, comments, or heredocs — a `def`/`class`/`end` keyword
   inside a string literal could misfire. It worked correctly on the one real
   non-Python file in this corpus; it has not been stress-tested against pathological
-  code. A real multi-language answer is tree-sitter, deliberately not built this phase
+  code. A real multi-language answer is tree-sitter, deliberately not built yet
   (dependency weight not justified for one real Ruby file).
-- **`ParentChildChunker` only covers markdown/HTML and Python this phase**, not the
+- **`ParentChildChunker` only covers markdown/HTML and Python so far**, not the
   heuristic-boundary languages. Extending it to reuse `HeuristicCodeChunker`'s
   boundaries is straightforward (same shape: boundary spans + a recursive child split)
   but wasn't built, since the real corpus's only non-Python code is one small file —
@@ -104,8 +104,8 @@ real-Python rather than silently assumed to work the same way.
 - **No Parquet output**, though the request named it as an option. At this corpus's
   actual scale (3,248 chunks, ~5MB), a columnar format's benefits (compression, fast
   analytical queries) aren't earning a `pyarrow` dependency yet. JSONL was chosen
-  deliberately, consistent with `documents.jsonl`'s format from Phase 1; Parquet is a
-  deferred option if/when chunk volume grows enough to matter.
+  deliberately, consistent with `documents.jsonl`'s format from the ingestion
+  pipeline; Parquet is a deferred option if/when chunk volume grows enough to matter.
 - **Chunking has no incremental sync**, unlike ingestion. Every run fully regenerates
   `chunks.jsonl` for a `(source, strategy)` pair. This is deliberate, not an oversight:
   chunking is a pure local transform of already-ingested content with no network

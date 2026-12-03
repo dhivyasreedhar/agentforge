@@ -4,18 +4,17 @@ A model-agnostic framework for building, running, and evaluating autonomous LLM
 agents (reference application: incident investigation against the OpenTelemetry
 Demo; research contribution: adaptive budget-aware agent execution). See
 `README.md` for setup and `docs/ARCHITECTURE.md` / `docs/ROADMAP.md` for design and
-current status — status is Phases 0–10 done and Phase 12 (polished application &
-observability dashboard) done, as of this writing; Phase 11 (adaptive budget-aware
-execution) has its implementation done but the empirical comparison not yet run;
-Phases beyond 12 not started.
+current status — every subsystem in `docs/ROADMAP.md` is done as of this writing,
+except adaptive budget-aware execution, whose implementation is done but whose
+empirical comparison hasn't been run yet.
 
 ## Working in this repo
 
 - Dependency management: `uv`. Python pinned to 3.12 (`.python-version`), not the
   system interpreter.
-- Before proposing or making a change, read `docs/ROADMAP.md` to see what phase is
-  current, and `docs/ARCHITECTURE.md` for the target design that phase builds
-  toward. Don't implement a later phase's functionality early.
+- Before proposing or making a change, read `docs/ROADMAP.md` to see what's done and
+  what's next, and `docs/ARCHITECTURE.md` for the target design it builds toward.
+  Don't implement upcoming functionality early.
 - Commands: `make check` (lint + format-check + typecheck + test) before calling
   anything done. Individual targets: `make lint`, `make typecheck`, `make test`. See
   `README.md` for the full list.
@@ -28,9 +27,9 @@ Phases beyond 12 not started.
   schemaed Qdrant collections) — never add a new cross-package import without naming
   it there the same way.
 - Don't add dependencies, abstractions, or infrastructure (new DB clients, new
-  frameworks) ahead of the phase that actually uses them — this project is
-  deliberately built incrementally; see `docs/adr/` for the recorded decisions on
-  why.
+  frameworks) ahead of the point in the roadmap that actually uses them — this
+  project is deliberately built incrementally; see `docs/adr/` for the recorded
+  decisions on why.
 - Never fabricate benchmark numbers, test results, or facts about the
   OpenTelemetry Demo's internals. `docs/DATA_SOURCES.md` flags what's been verified
   vs. not; `docs/RESEARCH_PLAN.md` has binding honesty commitments for anything

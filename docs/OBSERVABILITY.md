@@ -1,12 +1,12 @@
-# Observability (Phase 9)
+# Observability
 
 Real-time streaming of an `AgentTask` run's structured `ExecutionEvent`s, and a
 run-replay capability built from the same durable event log — no new event model,
-no new persistence mechanism. Phase 4 already appends every `ExecutionEvent` to
-`CheckpointStore` (`agent_execution_events` in Postgres, in-memory otherwise) and
-already calls an optional `AgentDependencies.on_event` hook on every event; this
-phase's only real work was giving that hook a live transport (Redis pub/sub) and a
-replay view (reading the same log back).
+no new persistence mechanism. The agent engine already appends every
+`ExecutionEvent` to `CheckpointStore` (`agent_execution_events` in Postgres,
+in-memory otherwise) and already calls an optional `AgentDependencies.on_event` hook
+on every event; this subsystem's only real work was giving that hook a live
+transport (Redis pub/sub) and a replay view (reading the same log back).
 
 ## Architecture
 
@@ -23,13 +23,13 @@ replay view (reading the same log back).
   about replay depends on Redis or on the task having ever been streamed live.
 - `api/app.py` — `GET /tasks/{task_id}/events/stream` (SSE), mounted only when
   `settings.redis_url` is configured; with no Redis configured, the API is
-  byte-for-byte what it was before this phase.
+  byte-for-byte what it was before this subsystem existed.
 - `cli.py agent replay <task_id>` — prints `build_timeline`'s output for a
   checkpointed task.
 - `cli.py agent run` / `agent run-workflow` — when `settings.redis_url` is
   configured, every event from that run is also published to Redis
   (`_run_agent_task_streaming`); with no `REDIS_URL` set, behavior is unchanged from
-  before this phase.
+  before this subsystem existed.
 
 ## Real live verification (this session)
 
@@ -53,9 +53,10 @@ Stack: real `docker-compose --profile infra` Redis + Postgres, real local Ollama
    ```
 
    (ReAct's single-iteration run only emits these two events — an honest
-   observation about this strategy's event granularity, not a Phase 9 bug: Plan-
-   and-Execute/Planner-Executor-Verifier runs emit per-step `step_started`/
-   `step_succeeded` events too, already covered by Phase 4's existing tests.)
+   observation about this strategy's event granularity, not an observability bug:
+   Plan-and-Execute/Planner-Executor-Verifier runs emit per-step `step_started`/
+   `step_succeeded` events too, already covered by the agent engine's existing
+   tests.)
 3. **Real SSE client, before task start**: a real `httpx` streaming client opened
    `GET /tasks/{task_id}/events/stream` against a real `uvicorn`-served app *before*
    the task was created, then a real task ran. The client received both events live,
@@ -77,7 +78,7 @@ Stack: real `docker-compose --profile infra` Redis + Postgres, real local Ollama
    reconstructing the exact timeline with no Redis involvement at all — confirming
    replay is genuinely independent of whether the run was ever streamed live.
 
-This satisfies `docs/ROADMAP.md` Phase 9's exit criteria exactly as stated: a client
+This satisfies `docs/ROADMAP.md`'s observability exit criteria exactly as stated: a client
 connected before a task starts sees step-level events live, in order; replaying a
 completed task from stored events alone reproduces the same timeline shown live.
 

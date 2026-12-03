@@ -1,4 +1,4 @@
-# Memory & Context Management (Phase 8)
+# Memory & Context Management
 
 A standalone memory subsystem — interfaces independent of any specific agent strategy
 or model provider.
@@ -157,7 +157,7 @@ exactly, so `agents` never imports `agentforge.memory`'s concrete module.
 ## Evaluation: memory vs. a conversation-history-only baseline
 
 `memory/eval.py` is a small, self-contained, reproducible comparison harness — **not**
-the general cross-cutting Evaluation Harness (still a future phase's
+the general cross-cutting evaluation harness (the separate
 `GoldenScenario`/fault-injection system). Two fixed, deterministic two-session
 scenarios: session 1 "investigates" a fixture problem and distills a fact to semantic
 memory; session 2 faces a related question where that fact is the key to a fast,

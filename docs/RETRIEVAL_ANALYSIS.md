@@ -1,8 +1,9 @@
 # Retrieval Infrastructure: Analysis, Benchmarks, and Tradeoffs
 
 Every number in this document comes from actually running `agentforge kb index` and
-`agentforge kb benchmark` against the real chunks Phase 6 produced from the five sources
-ingested in Phase 1, and against the hand-verified query set in
+`agentforge kb benchmark` against the real chunks the chunking subsystem produced
+from the five sources the ingestion pipeline ingested, and against the hand-verified
+query set in
 `configs/eval/retrieval_queries.yaml`. Reproduce with:
 
 ```bash
@@ -31,7 +32,7 @@ uv run agentforge kb benchmark --k 5
 - **`RetrievalResult`** (`core/models.py`): chunk content, full provenance (document id,
   source location + revision), every score a strategy can produce (dense/sparse/fused/
   rerank), and retrieval metadata (strategy, rank, hop, parent/child links) — replaces the
-  Phase 0 design sketch `RetrievedChunk`, which was never implemented.
+  original design sketch `RetrievedChunk`, which was never implemented.
 - **Context assembler** (`retrieval/context_assembler.py`): token-budgeted evidence
   selection with two-layer redundancy removal (exact content-hash duplicates, and
   semantic near-duplicates via the embedding cache's already-computed vectors) and
@@ -46,7 +47,7 @@ uv run agentforge kb benchmark --k 5
 
 ## Real benchmark results
 
-Indexed all five Phase 1/6 sources' default-strategy chunks (1,246 chunks total) into one
+Indexed all five already-ingested, already-chunked sources' default-strategy chunks (1,246 chunks total) into one
 Qdrant collection, then ran all 20 hand-verified queries against six strategies, `k=5`.
 Run twice — once against an embedded-local Qdrant store, once against a real
 `qdrant/qdrant:v1.20.2` server via `docker compose` — with consistent results:
@@ -122,7 +123,7 @@ corpus: **2.9MB**. The Qdrant collection itself (1,246 points, two named vectors
 mode stores it alongside the process; the real server stores it in a docker volume) —
 flagged as unmeasured rather than estimated.
 
-## Real bugs found and fixed while testing this phase
+## Real bugs found and fixed while testing this subsystem
 
 1. **Manifest/Qdrant-store correctness bug.** The first version of the indexer skipped
    the Qdrant *upsert* itself for any chunk the on-disk manifest already considered
@@ -140,15 +141,16 @@ flagged as unmeasured rather than estimated.
    given the request's own "duplicate documents" test scenario is a real, not synthetic,
    concern (e.g. a repeated license header across many ingested files).
 3. **Qdrant image/client version mismatch.** `docker-compose.yml` had pinned
-   `qdrant/qdrant:v1.11.0` from Phase 0, before this phase chose `qdrant-client==1.20.0`.
-   Running against the old server produced a real compatibility warning. Fixed by bumping
+   `qdrant/qdrant:v1.11.0` from the original code scaffold, before this work chose
+   `qdrant-client==1.20.0`. Running against the old server produced a real
+   compatibility warning. Fixed by bumping
    the compose image to `v1.20.2` (same major.minor as the client) — verified the warning
    disappears and indexing/querying both work correctly against the updated server.
 
 ## Limitations and tradeoffs, reported honestly
 
-- **Query decomposition and multi-hop are rule-based, not LLM-based.** This codebase has
-  no `ModelProvider` implementation yet (a later phase's job) — decomposition splits on
+- **Query decomposition and multi-hop are rule-based, not LLM-based.** This codebase had
+  no `ModelProvider` implementation yet when these were built — decomposition splits on
   conjunctions/sentence punctuation; multi-hop extracts capitalized/snake_case follow-up
   terms from hop-1 results. These are real, working implementations of real techniques,
   with a real ceiling: a genuine model-driven decomposition/follow-up would handle far
@@ -159,8 +161,8 @@ flagged as unmeasured rather than estimated.
 - **`HostedEmbeddingProvider` is implemented but untested against a live API** — no
   hosted embedding API key was available in this environment this session.
 - **`ParentChildRetriever` only covers markdown/HTML and Python parents**, inherited
-  directly from Phase 6 chunking's own `parent_child` strategy scope — not extended this
-  phase.
+  directly from the chunking subsystem's own `parent_child` strategy scope — not
+  extended here.
 - **Qdrant collection disk usage wasn't separately measured.** `data/index/`'s 2.9MB
   covers the embedding cache/manifest/version file only, not Qdrant's own storage.
 - **Reranking's ~100-200x latency cost is real and unoptimized** — no smaller reranker

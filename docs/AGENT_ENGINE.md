@@ -1,8 +1,8 @@
-# Agent Reasoning & Execution Engine (Phase 4)
+# Agent Reasoning & Execution Engine
 
-A standalone, provider-independent agent orchestration engine — integrates Phase 2's
-tool registry/executor and Phase 3's model gateway, but depends on neither's concrete
-classes (see "Layering" below).
+A standalone, provider-independent agent orchestration engine — integrates the tool
+execution framework's registry/executor and the model inference gateway, but
+depends on neither's concrete classes (see "Layering" below).
 
 ## Models
 
@@ -38,8 +38,9 @@ Three interchangeable implementations of one `ExecutionStrategy` protocol
 
 A `PlanStep.tool_arguments` value may be a literal, or an explicit
 `{"$ref": "step:<step_id>.output.<path>"}` marker naming a prior step's real recorded
-output (`agents/grounding.py`). This is the same anti-fabrication posture Phase 2's
-tool `$ref`s take: a literal value is never reinterpreted as a reference, however
+output (`agents/grounding.py`). This is the same anti-fabrication posture the tool
+execution framework's tool `$ref`s take: a literal value is never reinterpreted as a
+reference, however
 plausible it looks, and a `$ref` that doesn't resolve to a real, already-recorded step
 output raises `GroundingViolationError` rather than silently falling through.
 
@@ -57,7 +58,7 @@ returning `(sufficient, confidence, summary)`.
 
 - **Budgets** (`agents/budget.py`): fixed-policy enforcement across steps/tokens/
   dollars/seconds — deliberately the simple mechanism every strategy actually uses, not
-  the adaptive budget-allocation research contribution (Phase 11).
+  the adaptive budget-allocation research contribution.
 - **Checkpointing** (`agents/checkpoint.py`): `ARCHITECTURE.md` Section 6's dual
   design — append-only `agent_execution_events` + a materialized `agent_task_state`
   snapshot. `InMemoryCheckpointStore` (process-local only — explicitly not a real
@@ -65,8 +66,8 @@ returning `(sufficient, confidence, summary)`.
 - **Cancellation**: cooperative, checked between DAG scheduling levels, not mid-tool-
   call.
 - **Approval**: a write-action tool call that needs human approval fails with
-  `error.code == "approval_required"` (Phase 2's existing `ApprovalPolicy` — not
-  reinvented); the orchestrator transitions the task to `awaiting_approval` and
+  `error.code == "approval_required"` (the tool execution framework's existing
+  `ApprovalPolicy` — not reinvented); the orchestrator transitions the task to `awaiting_approval` and
   checkpoints; `agent approve <task_id>` re-submits the same invocation
   `pre_approved=True`.
 
@@ -79,7 +80,7 @@ those real classes satisfy them with zero adapter code. The one documented excep
 `agents/sdk.py` — the composition root that wires a real end-to-end caller, mirroring
 `cli.py`'s role at the top level.
 
-## Memory integration (Phase 8), kept minimal
+## Memory integration, kept minimal
 
 `AgentDependencies.memory: MemoryWriter | None` is additive — `None` changes nothing.
 When set, `AgentOrchestrator` writes one episodic summary when a task reaches a

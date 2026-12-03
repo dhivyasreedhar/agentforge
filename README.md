@@ -5,28 +5,15 @@ agents. Its reference application is autonomous engineering-incident investigati
 against the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo).
 Its original research contribution is **adaptive, budget-aware agent execution**.
 
-**Status: Phases 0–10 and 12 done** — Phase 11's implementation is done but its
-empirical comparison hasn't been run yet (see `docs/ROADMAP.md` for the current
-phase table and why the numbering isn't sequential by name). A real multi-step agent loop exists (Phase 4): three interchangeable
-execution strategies, DAG planning with explicit dependencies, budgets, Postgres
-checkpointing/resume, human approval for writes, and a CLI/SDK — plus a standalone
-memory subsystem (Phase 8): five memory kinds with provenance/confidence/versioning, an
-anti-hallucination write-policy gate, and a multi-source, token-budgeted context
-assembler — plus the reference application itself (Phase 5): the real OTel Demo
-(pinned revision), real Jaeger/Prometheus/OpenSearch tool adapters, a fault-injection
-harness with five golden scenarios, and an investigation agent that must finish with
-an evidence-backed `IncidentReport`. What exists today: the project scaffold (Phase 0),
-a config-driven ingestion pipeline (Phase 1) pulling real documents from five public
-sources, a reusable asynchronous tool execution engine (Phase 2) with five adapter
-kinds and real integrations, a provider-independent model inference gateway (Phase 3)
-with real OpenAI/Anthropic/local-model adapters, the agent reasoning/execution engine
-(Phase 4), the OTel Demo reference application (Phase 5), a chunking subsystem
-(Phase 6) with five comparable strategies, a retrieval infrastructure (Phase 7) —
-embeddings, Qdrant indexing, and eight retrieval strategies (dense, sparse, hybrid,
-filtered, reranked, parent-child, query decomposition, multi-hop) — turning those
-chunks into a queryable, benchmarked knowledge base, and the memory & context
-management subsystem (Phase 8). See `docs/ROADMAP.md` for what each later phase adds,
-and `docs/ARCHITECTURE.md` for the target design everything here builds toward.
+**Status**: every subsystem documented below — ingestion, tool execution, the model
+gateway, the agent engine, the OTel Demo reference application, chunking, retrieval,
+memory, observability, the evaluation harness, and the API/dashboard — is
+implemented, tested, and verified live against real infrastructure. The one open
+item: adaptive budget-aware execution's own empirical comparison against fixed
+baselines (the actual research result) hasn't been run yet, since that means
+spending real money against hosted model APIs — gated on an explicit go-ahead, not
+run speculatively. See `docs/ROADMAP.md` for build order and current status, and
+`docs/ARCHITECTURE.md` for the target design everything here builds toward.
 
 ## Setup
 
@@ -67,7 +54,7 @@ uv run agentforge version
 uv run agentforge healthcheck   # config + optional-infra reachability, as JSON
 ```
 
-## Data ingestion (Phase 1)
+## Data ingestion
 
 Config-driven ingestion from five real, license-verified sources (see
 `docs/DATA_SOURCES.md` for what was verified and why, and `configs/ingestion/sources.yaml`
@@ -98,14 +85,14 @@ Integration tests that hit the live sources for real are in `tests/integration/`
 are skipped by default (`pytest -m "not integration"`, the default — see
 `pyproject.toml`); run them explicitly with `uv run pytest -m integration`.
 
-## Tool execution framework (Phase 2)
+## Tool execution framework
 
 A reusable, typed, async engine for registering and invoking tools of any kind —
 Python functions, REST endpoints, OpenAPI specs, MCP servers, read-only database
 queries — with permission enforcement, approval for write operations, idempotency,
 retries/timeouts/backoff, and explicit `$ref`-based (never fabricated) dependencies
 between tool calls. See `docs/TOOLS.md` for the full design and how to register a new
-tool, and `docs/ROADMAP.md`'s Phase 2 entry for real test/bug numbers.
+tool, and `docs/ROADMAP.md`'s entry on this subsystem for real test/bug numbers.
 
 ```bash
 uv run agentforge tools list                               # every registered tool
@@ -113,7 +100,7 @@ uv run agentforge tools inspect github_repository_search   # one tool's full sch
 uv run agentforge tools run github_repository_search --args '{"q": "opentelemetry"}'
 ```
 
-Seven real integrations ship out of the box: knowledge retrieval (wraps the Phase 7
+Seven real integrations ship out of the box: knowledge retrieval (wraps the
 retrieval stack below), GitHub repository search/issue retrieval/commit+diff retrieval,
 a read-only Postgres query tool, local source-code search, and local structured log
 queries. Unit tests use fakes and `httpx.MockTransport` (plus a vendored real OpenAPI
@@ -121,7 +108,7 @@ spec snapshot); real integration tests (live GitHub API, a real local Postgres, 
 local MCP stdio server) are in `tests/integration/`, marked `integration` and skipped
 by default.
 
-## Model inference gateway (Phase 3)
+## Model inference gateway
 
 A provider-independent `ModelProvider` interface — chat completion, structured output,
 tool calling, streaming, usage accounting, capability discovery — with real adapters
@@ -148,17 +135,18 @@ authenticated call this session — stated plainly, not claimed otherwise. Model
 identifiers and pricing live entirely in `configs/models/registry.yaml`, never
 hardcoded in adapter code.
 
-## Agent reasoning & execution engine (Phase 4)
+## Agent reasoning & execution engine
 
-A standalone agent orchestration engine integrating Phase 2's tools and Phase 3's model
-gateway — three interchangeable strategies (ReAct-style iterative tool use,
-Plan-and-Execute with one bounded replan, Planner-Executor-Verifier with
-verifier-gated replanning), explicit-dependency DAG plans, `$ref`-based step-to-step
-data flow with the same anti-fabrication guarantee as Phase 2's tool `$ref`s, fixed
-execution budgets, Postgres checkpointing/resume, cooperative cancellation, and human
-approval for write actions (reusing Phase 2's existing approval mechanism). Three
-reference workflows ship out of the box: technical docs investigation, GitHub issue
-investigation, and multi-source engineering Q&A.
+A standalone agent orchestration engine integrating the tool execution framework's
+tools and the model inference gateway — three interchangeable strategies (ReAct-style
+iterative tool use, Plan-and-Execute with one bounded replan, Planner-Executor-Verifier
+with verifier-gated replanning), explicit-dependency DAG plans, `$ref`-based
+step-to-step data flow with the same anti-fabrication guarantee as the tool execution
+framework's `$ref`s, fixed execution budgets, Postgres checkpointing/resume,
+cooperative cancellation, and human approval for write actions (reusing the tool
+execution framework's existing approval mechanism). Three reference workflows ship out
+of the box: technical docs investigation, GitHub issue investigation, and multi-source
+engineering Q&A.
 
 ```bash
 make compose-up
@@ -167,28 +155,28 @@ uv run agentforge agent run --goal "..." --model-id llama3.2:3b --strategy react
 uv run agentforge agent run-workflow docs-investigation --question "..." --model-id llama3.2:3b
 uv run agentforge agent status <task_id>
 uv run agentforge agent resume <task_id>
-uv run agentforge agent events <task_id>   # raw ExecutionEvent log, Phase 4
-uv run agentforge agent replay <task_id>   # same log, rendered as a timeline, Phase 9
+uv run agentforge agent events <task_id>   # raw ExecutionEvent log
+uv run agentforge agent replay <task_id>   # same log, rendered as a timeline
 ```
 
 `--budget-policy {none,fixed-cheap,fixed-expensive,fixed-even,heuristic,learned}`
-(Phase 11, default `none`) selects an adaptive `BudgetController` for `agent run`/
-`agent run-workflow` — `none` reproduces every strategy's pre-Phase-11 behavior
-exactly. See `docs/RESEARCH_PLAN.md`.
+(default `none`) selects an adaptive `BudgetController` for `agent run`/
+`agent run-workflow` — `none` reproduces every strategy's behavior with no budget
+controller exactly. See `docs/RESEARCH_PLAN.md`.
 
 Verified live against real local infra (Postgres checkpointing, Qdrant-backed
 `knowledge_retrieval`, local Ollama `llama3.2:3b`): a task runs to a clean terminal
 status with real budget accounting, no crashes. A real, reproducible finding from that
 testing: `llama3.2:3b`'s tool-calling and structured-output `tool_name` field are both
-unreliable for this small local model (consistent with Phase 3's documented finding) —
-the engine's `PlanningError` anti-fabrication guard correctly rejects what it can't
-verify rather than guessing.
+unreliable for this small local model (consistent with the model inference gateway's
+documented finding) — the engine's `PlanningError` anti-fabrication guard correctly
+rejects what it can't verify rather than guessing.
 
-## Document processing & chunking (Phase 6)
+## Document processing & chunking
 
-Chunks whatever Phase 1 already ingested — no network involved. Five strategies,
-comparable side-by-side; see `docs/CHUNKING_ANALYSIS.md` for real results, observed
-differences, and limitations.
+Chunks whatever the ingestion pipeline already ingested — no network involved. Five
+strategies, comparable side-by-side; see `docs/CHUNKING_ANALYSIS.md` for real results,
+observed differences, and limitations.
 
 ```bash
 uv run agentforge chunks list-strategies
@@ -204,11 +192,11 @@ vendored `cl100k_base` vocabulary (`src/agentforge/ingestion/chunking/data/`,
 `tests/fixtures/sample_corpus/` and `tests/unit/ingestion/test_sample_corpus_chunking.py`
 for the no-network fixture corpus and end-to-end test this enables.
 
-## Retrieval knowledge base (Phase 7)
+## Retrieval knowledge base
 
-Embeds and indexes whatever Phase 6 already chunked, into Qdrant, then exposes eight
-retrieval strategies plus a benchmark against a hand-verified query set. See
-`docs/RETRIEVAL_ANALYSIS.md` for real benchmark numbers, tradeoffs, and limitations.
+Embeds and indexes whatever the chunking subsystem already chunked, into Qdrant, then
+exposes eight retrieval strategies plus a benchmark against a hand-verified query set.
+See `docs/RETRIEVAL_ANALYSIS.md` for real benchmark numbers, tradeoffs, and limitations.
 
 ```bash
 make compose-up                           # starts Qdrant (and postgres/redis) locally
@@ -221,13 +209,14 @@ uv run agentforge kb benchmark --k 5       # Recall@K/MRR/nDCG across all strate
 Omit `QDRANT_URL` and pass `--qdrant-path /some/local/dir` to any `kb` command instead,
 to run against an embedded-local Qdrant store with no server at all. Embedding models
 (`fastembed`, ONNX-based — no `torch`) download to `~/.cache/huggingface` on first use,
-outside the repo; not vendored, unlike Phase 6's tokenizer, since they're 100MB+ each.
+outside the repo; not vendored, unlike the chunking subsystem's tokenizer, since
+they're 100MB+ each.
 
 Unit tests use deterministic fake embedders (zero network, zero real models — see
 `tests/fakes.py`); real-model tests are in `tests/integration/`, marked `integration`
 and skipped by default.
 
-## Memory & context management (Phase 8)
+## Memory & context management
 
 Five memory kinds behind one generic, swappable `MemoryStore` protocol — working,
 session, episodic, semantic, procedural — sharing a uniform `MemoryRecord` shape
@@ -255,7 +244,7 @@ memory-enabled runs against a conversation-history-only baseline, plus a
 poisoned-memory variant measuring incorrect-memory influence — run for real against
 local Ollama; see `docs/MEMORY.md` for the real results and methodology.
 
-## OTel Demo reference application (Phase 5)
+## OTel Demo reference application
 
 The real OpenTelemetry Demo, pinned to upstream tag `3.1.0`, stood up via its own
 unmodified docker-compose files — never forked. Real tool adapters against its real
@@ -265,12 +254,11 @@ health), OpenSearch (logs), plus the pinned source checkout. A fault-injection h
 config-file-only local change, never a source/image edit — across five golden
 scenarios (one per fault category: latency, failed requests, resource pressure,
 configuration error, dependency failure), recording real experiment metadata
-(baseline/observed telemetry, restoration status). The investigation agent reuses
-Phase 4's engine and Phase 8's memory unchanged and must finish with an
-evidence-backed `IncidentReport` — a report with no supporting observations is
-rejected outright. The only write-level tool, `github_issue_create`, is
-approval-gated and hardcoded to one operator-authorized test repository; there is no
-remediation tool of any kind.
+(baseline/observed telemetry, restoration status). The investigation agent reuses the
+agent engine and memory subsystem unchanged and must finish with an evidence-backed
+`IncidentReport` — a report with no supporting observations is rejected outright. The
+only write-level tool, `github_issue_create`, is approval-gated and hardcoded to one
+operator-authorized test repository; there is no remediation tool of any kind.
 
 ```bash
 ./scripts/otel_demo.sh up
@@ -283,7 +271,7 @@ uv run agentforge agent run-workflow incident --symptom "..." --model-id llama3.
 See `docs/OTEL_DEMO.md` for the full writeup, including real resource usage and
 end-to-end investigation results.
 
-## Observability (Phase 9)
+## Observability
 
 Real-time streaming of every checkpointed `ExecutionEvent` via Redis pub/sub (one
 channel per `task_id`), an SSE endpoint for live clients, and a run-replay command
@@ -300,18 +288,19 @@ uv run agentforge agent replay <task_id>
 See `docs/OBSERVABILITY.md` for live-verified results and known limitations (no
 buffering for late subscribers, no SSE auth).
 
-## Evaluation harness (Phase 10) & adaptive budget-aware execution (Phase 11)
+## Evaluation harness & adaptive budget-aware execution
 
 Deterministic, never-LLM-judged scoring (`AffectedServiceMatch`,
-`RootCauseKeywordMatch`, `Cost`, `Latency`) over Phase 5's 5 golden scenarios, with
-Postgres regression tracking. Phase 11 — this project's primary research
-contribution — gives the `BudgetController` interface (declared since Phase 0) a real
-implementation: three policy families (static fixed baselines, a rule-based adaptive
-heuristic with four independently-ablatable decisions, and a scikit-learn
-logistic-regression-plus-isotonic-calibration learned policy) that route each plan
-step's model tier and retrieval depth, decide whether verification is worth its cost,
-and decide when to stop early — all additive and optional (`--budget-policy none`,
-the default, reproduces every strategy's exact pre-Phase-11 behavior).
+`RootCauseKeywordMatch`, `Cost`, `Latency`) over the OTel Demo application's 5 golden
+scenarios, with Postgres regression tracking. Adaptive budget-aware execution — this
+project's primary research contribution — gives the `BudgetController` interface
+(declared from the start) a real implementation: three policy families (static fixed
+baselines, a rule-based adaptive heuristic with four independently-ablatable
+decisions, and a scikit-learn logistic-regression-plus-isotonic-calibration learned
+policy) that route each plan step's model tier and retrieval depth, decide whether
+verification is worth its cost, and decide when to stop early — all additive and
+optional (`--budget-policy none`, the default, reproduces every strategy's exact
+behavior with no budget controller).
 
 ```bash
 make compose-up
@@ -337,14 +326,14 @@ curl localhost:8000/health
 
 `/health` reports `"not_configured"` for any of Postgres/Qdrant/Redis you haven't set
 a URL for, `"ok"`/`"unreachable"` for ones you have — see `.env.example`. Qdrant is
-genuinely used (Phase 7's `kb` commands), Postgres is genuinely used (Phase 2's
-`postgres_query` tool, via `agentforge tools run postgres_list_tables`), and Redis is
-genuinely used (Phase 9's event streaming) — though none of the three is queried by
-the `/health` endpoint's own code path itself yet.
+genuinely used (the `kb` commands), Postgres is genuinely used (the `postgres_query`
+tool, via `agentforge tools run postgres_list_tables`), and Redis is genuinely used
+(observability's event streaming) — though none of the three is queried by the
+`/health` endpoint's own code path itself yet.
 
 `/` and `/health` stay open; every `/v1/*` route (agent tasks, retrieval, data
-sources, memory, tools, benchmarks, evaluations, models — see Phase 12 below) requires
-`Authorization: Bearer <API_AUTH_TOKEN>`:
+sources, memory, tools, benchmarks, evaluations, models — see the dashboard section
+below) requires `Authorization: Bearer <API_AUTH_TOKEN>`:
 
 ```bash
 export API_AUTH_TOKEN=change-me
@@ -355,7 +344,7 @@ curl -H "Authorization: Bearer change-me" localhost:8000/v1/models
 An unconfigured `API_AUTH_TOKEN` makes every `/v1/*` route return `503`, never a
 silent unauthenticated fallback.
 
-## Dashboard (Phase 12)
+## Dashboard
 
 A FastAPI `/v1/*` surface (`src/agentforge/api/v1/`) plus a Next.js/TypeScript
 frontend (`frontend/`) for driving and observing agent runs without the CLI: an agent
@@ -394,8 +383,8 @@ fixed golden scenarios; there is no cross-task cost ledger, only each task's own
 ## Optional local infrastructure
 
 ```bash
-make compose-up    # postgres, qdrant, redis — all optional; redis powers Phase 9's
-                    #   live observability streaming when REDIS_URL is configured
+make compose-up    # postgres, qdrant, redis — all optional; redis powers live
+                    #   observability streaming when REDIS_URL is configured
 make compose-down
 ```
 
@@ -411,28 +400,28 @@ src/agentforge/
 ├── core/            # value objects, typed Protocol interfaces, errors, config, logging, health — implemented
 ├── api/             # FastAPI app; api/v1/* — versioned, API-key-authenticated
 │                    #   dashboard backend (agent tasks, retrieval, data sources,
-│                    #   memory, tools, benchmarks, evaluations, models) — implemented (Phase 12)
+│                    #   memory, tools, benchmarks, evaluations, models) — implemented
 ├── cli.py           # minimal CLI (version, healthcheck, ingest, chunks, kb, tools, models, agent, memory) — implemented
-├── ingestion/       # connectors, parsers, pipeline, manifests/checkpoints/reports — implemented (Phase 1)
-│   ├── chunking/    # 5 chunking strategies, tokenizer, pipeline, analysis — implemented (Phase 6)
-│   └── embedding/   # providers, cache, indexer, Qdrant schema — implemented (Phase 7)
-├── retrieval/       # 8 retrieval strategies, context assembler, evaluation — implemented (Phase 7)
-├── tools/           # registry, executor, 5 adapter kinds (Python/REST/OpenAPI/MCP/DB) — implemented (Phase 2)
+├── ingestion/       # connectors, parsers, pipeline, manifests/checkpoints/reports — implemented
+│   ├── chunking/    # 5 chunking strategies, tokenizer, pipeline, analysis — implemented
+│   └── embedding/   # providers, cache, indexer, Qdrant schema — implemented
+├── retrieval/       # 8 retrieval strategies, context assembler, evaluation — implemented
+├── tools/           # registry, executor, 5 adapter kinds (Python/REST/OpenAPI/MCP/DB) — implemented
 ├── integrations/    # knowledge retrieval, GitHub, Postgres, source/log search tools,
-│                    #   + otel_demo/ (Jaeger/Prometheus/OpenSearch tools) — implemented (Phases 2, 5)
-├── scenarios/       # fault-injection harness, golden scenarios — implemented (Phase 5)
-├── models/          # Model Gateway, capability registry, OpenAI/Anthropic/local adapters — implemented (Phase 3)
-├── agents/          # planning, orchestration, budget control, 3 execution strategies — implemented (Phase 4)
-├── memory/          # working/session/episodic/semantic/procedural, write policy, context assembler — implemented (Phase 8)
-├── evaluation/      # scoring/regression over Phase 5's golden scenarios, real
-│                    #   BudgetController policies (fixed/heuristic/learned) —
-│                    #   implemented (Phases 10, 11)
-└── observability/   # Redis pub/sub event streaming, run replay — implemented (Phase 9)
+│                    #   + otel_demo/ (Jaeger/Prometheus/OpenSearch tools) — implemented
+├── scenarios/       # fault-injection harness, golden scenarios — implemented
+├── models/          # Model Gateway, capability registry, OpenAI/Anthropic/local adapters — implemented
+├── agents/          # planning, orchestration, budget control, 3 execution strategies — implemented
+├── memory/          # working/session/episodic/semantic/procedural, write policy, context assembler — implemented
+├── evaluation/      # scoring/regression over the OTel Demo application's golden
+│                    #   scenarios, real BudgetController policies (fixed/heuristic/
+│                    #   learned) — implemented
+└── observability/   # Redis pub/sub event streaming, run replay — implemented
 
 frontend/            # Next.js/TypeScript dashboard — overview, agent playground,
                       #   live execution graph (React Flow), tool/knowledge-base/
                       #   retrieval/memory explorers, benchmarks, model/cost
-                      #   views — implemented (Phase 12)
+                      #   views — implemented
 ```
 
 Every package above is now implemented; none remain at the "docstring only, no code
@@ -442,33 +431,34 @@ yet" stage this note used to describe.
 
 - `docs/ARCHITECTURE.md` — target system architecture
 - `docs/DATA_FLOW.md` — ingestion and investigation data flow, with diagrams
-- `docs/ROADMAP.md` — phase-by-phase plan and status
+- `docs/ROADMAP.md` — project status: what's built, what's not yet, and the
+  dependency order it was built in
 - `docs/RESEARCH_PLAN.md` — the adaptive budget-aware execution research contribution
-- `docs/DATA_SOURCES.md` — every data source used (Phase 1's ingestion sources and
-  Phase 5's OTel Demo telemetry sources, both verified)
-- `docs/OTEL_DEMO.md` — Phase 5's OTel Demo reference application: pinned deployment,
+- `docs/DATA_SOURCES.md` — every data source used (the ingestion pipeline's sources
+  and the OTel Demo's telemetry sources, both verified)
+- `docs/OTEL_DEMO.md` — the OTel Demo reference application: pinned deployment,
   tool-to-backend mapping, the fault-injection harness and golden scenarios, real bugs
   found via live verification, and real end-to-end investigation results
-- `docs/TOOLS.md` — Phase 2's tool execution framework: how to register a new tool, the
+- `docs/TOOLS.md` — the tool execution framework: how to register a new tool, the
   `$ref` dependency mechanism, and the dependency graph's real (non-LLM) matching
-- `docs/MODEL_PROVIDERS.md` — Phase 3's model inference gateway: how to add a new
+- `docs/MODEL_PROVIDERS.md` — the model inference gateway: how to add a new
   provider, pricing/cost ownership, and what was/wasn't verified live
-- `docs/MODEL_COMPARISON.md` — Phase 3's real model-comparison results, hardware/
-  throughput reporting, and the tool-calling-reliability finding
-- `docs/CHUNKING_ANALYSIS.md` — Phase 6's real chunking-strategy comparison, limitations,
-  and tradeoffs
-- `docs/RETRIEVAL_ANALYSIS.md` — Phase 7's real retrieval benchmark results, bugs found
-  and fixed, and tradeoffs
-- `docs/AGENT_ENGINE.md` — Phase 4's agent engine: strategies, models, the `$ref`
+- `docs/MODEL_COMPARISON.md` — the model inference gateway's real model-comparison
+  results, hardware/throughput reporting, and the tool-calling-reliability finding
+- `docs/CHUNKING_ANALYSIS.md` — the chunking subsystem's real chunking-strategy
+  comparison, limitations, and tradeoffs
+- `docs/RETRIEVAL_ANALYSIS.md` — the retrieval infrastructure's real benchmark
+  results, bugs found and fixed, and tradeoffs
+- `docs/AGENT_ENGINE.md` — the agent engine: strategies, models, the `$ref`
   grounding convention, and honesty caveats on what was/wasn't verified live
-- `docs/MEMORY.md` — Phase 8's memory subsystem: record shape, write policy,
+- `docs/MEMORY.md` — the memory subsystem: record shape, write policy,
   scoring/dedup/expiration, context assembly, isolation/redaction, and real evaluation
   results
-- `docs/OBSERVABILITY.md` — Phase 9's real Redis pub/sub event streaming, the SSE
+- `docs/OBSERVABILITY.md` — real Redis pub/sub event streaming, the SSE
   endpoint, and run replay, with live-verified results and known limitations
-- `docs/RESEARCH_RESULTS.md` — Phase 11's real experiment results, once the sweep has
-  actually run (not written before then — see `docs/RESEARCH_PLAN.md`'s honesty
-  commitments)
+- `docs/RESEARCH_RESULTS.md` — adaptive budget-aware execution's real experiment
+  results, once the sweep has actually run (not written before then — see
+  `docs/RESEARCH_PLAN.md`'s honesty commitments)
 - `docs/adr/` — architecture decision records
 - `docs/progress-log.md` — dated, append-only record of what's actually been done
 

@@ -1,15 +1,15 @@
 # Model Inference Gateway
 
-Built in Phase 3 (see `docs/ROADMAP.md`). A provider-independent `ModelProvider`
+See `docs/ROADMAP.md` for build history. A provider-independent `ModelProvider`
 interface, real adapters for OpenAI, Anthropic, and local/OpenAI-compatible servers,
 a config-driven capability registry, cost accounting, and a `ModelGateway` that adds
 retries/timeouts/rate-limit handling/caching/routing on top of any adapter. This
 document covers how to add a new provider, and the honesty caveats around what was and
 wasn't verified live this session.
 
-There is no agent-orchestration loop yet (that starts at Phase 4, not started). This
-document describes the forward-compatible contract that orchestration will consume
-once it exists — it does not claim orchestration exists today.
+The agent engine (see `docs/AGENT_ENGINE.md`) is the real orchestration loop that
+consumes this contract; this document describes the contract itself, from the model
+gateway's side.
 
 ## Package layout
 
@@ -53,7 +53,8 @@ class MyProvider:
 ```
 
 No base class to inherit — matching the shape is enough (`ADR 0001`'s structural-typing
-decision, validated for real here exactly as it was for `Tool` in Phase 2). A bare
+decision, validated for real here exactly as it was for `Tool` in the tool execution
+framework). A bare
 adapter's `cost` field on its `CompletionResponse` should be a zero placeholder
 (`CostEstimate(amount_usd=Decimal(0), model_id=...)`) — pricing is the Gateway's job,
 not the adapter's (see Pricing below).
@@ -124,16 +125,16 @@ resuming a partial stream isn't a well-defined operation across providers.
 `configs/models/registry.yaml`'s `routes` section defines named, ordered fallback
 chains (`RoutingPolicy`). `ModelGateway.complete_with_routing(request, route=...)` tries
 each `model_id` in order, returning the first success or raising
-`AllRoutesExhaustedError`. This is explicitly the fixed-policy baseline, not Phase 11's
-adaptive, learned router — the request was explicit that the adaptive router is out of
-scope for this phase.
+`AllRoutesExhaustedError`. This is explicitly the fixed-policy baseline, not adaptive
+budget-aware execution's adaptive, learned router — the request was explicit that the
+adaptive router is out of scope here.
 
 ## Streaming and tool calls — a documented gap
 
 A real local server (Ollama) was verified to stream tool-call *arguments* as raw string
 fragments spread across many chunks, not one JSON object per chunk. Accumulating a
 well-formed `ModelToolCall` mid-stream would need fragile partial-JSON parsing, so this
-phase doesn't attempt it: `CompletionChunk.tool_call_deltas` stays empty from every real
+doesn't attempt it: `CompletionChunk.tool_call_deltas` stays empty from every real
 parser. A streamed request that triggers tool calls still works for plain text, and the
 same request via non-streaming `complete()` reports fully-formed tool calls — that's the
 supported path for tool calling today.

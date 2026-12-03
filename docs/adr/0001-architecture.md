@@ -2,9 +2,9 @@
 
 ## Status
 
-Accepted. Decisions 2, 3, and 5 are real as of Phase 4; decision 1 is real as of
-Phase 4 (Postgres) and Phase 7 (Qdrant); decision 4 (the Budget Controller) is still
-design-only — see `docs/ROADMAP.md` for what's real vs. not yet built.
+Accepted. All five decisions are real — see `docs/ROADMAP.md` for current status
+(decision 4's Budget Controller has its empirical comparison still unrun, though its
+implementation is done).
 
 ## Context
 
@@ -34,7 +34,7 @@ payload-filtered hybrid search (e.g. restrict to one service's chunks) at a poin
 operational cost of a second datastore is accepted in exchange for not fighting Postgres
 extensions for a core capability (retrieval) the whole reference application depends on.
 This is revisited if Qdrant's operational cost turns out to outweigh that benefit once
-real ingestion volume exists (Phase 7).
+real ingestion volume exists.
 
 ### 2. Async-first execution with a DAG-based Orchestration Engine
 
@@ -46,16 +46,16 @@ concurrently and enforcing per-resource (not global) concurrency limits.
 concurrency), closer to a basic ReAct loop.
 
 **Why not chosen as the only model**: a linear loop is genuinely simpler — it ships as
-one of Phase 4's three interchangeable strategies (`react`), not instead of the DAG
-model — but incident investigation has naturally parallel sub-questions (e.g. "check
-service A's traces" and "check service B's metrics" don't depend on each other), and
-the research contribution (budget allocation across steps) is only interesting to
-measure once there's more than one step to allocate across concurrently. The
-DAG/concurrency model was adopted as the target architecture from the start and shipped
-as such directly in Phase 4 (`plan_and_execute`/`planner_executor_verifier`, both real
-concurrent-DAG execution, not retrofitted onto a linear loop later) — the original plan
-below to defer it until "Phase 8" was superseded once Phase 4 absorbed that scope
-outright (see the reordering note in `docs/ROADMAP.md`).
+one of the agent engine's three interchangeable strategies (`react`), not instead of
+the DAG model — but incident investigation has naturally parallel sub-questions (e.g.
+"check service A's traces" and "check service B's metrics" don't depend on each
+other), and the research contribution (budget allocation across steps) is only
+interesting to measure once there's more than one step to allocate across
+concurrently. The DAG/concurrency model was adopted as the target architecture from
+the start and shipped as such directly in the agent engine
+(`plan_and_execute`/`planner_executor_verifier`, both real concurrent-DAG execution,
+not retrofitted onto a linear loop later) — an earlier plan to defer it until a later
+round was superseded once the agent engine absorbed that scope outright.
 
 ### 3. Dual checkpointing: append-only event log + materialized state snapshot
 
@@ -67,10 +67,10 @@ replayability) or snapshot-only (simpler, fast resume, no replay).
 
 **Why not chosen**: event-log-only makes resuming a long run O(n) in the number of past
 events; snapshot-only loses the replay/audit trail that both debugging and the
-Observability subsystem (Phase 9) and Evaluation Harness (Phase 10) depend on. The extra
+observability subsystem and evaluation harness depend on. The extra
 write per checkpoint is accepted because both properties (fast resume, full replay) are
-actually needed by name in later phases already on the roadmap — this isn't speculative
-future-proofing, it's avoiding a known rework. Real as of Phase 4:
+actually needed by name in later work already on the roadmap — this isn't speculative
+future-proofing, it's avoiding a known rework. Real in the agent engine:
 `agents.checkpoint.{InMemoryCheckpointStore, PostgresCheckpointStore}` implement exactly
 this dual design (`agent_task_state` snapshot + append-only `agent_execution_events`).
 
@@ -104,37 +104,40 @@ inheritance.
 framework lock-in — a new model provider or tool implementation should never be required
 to inherit from an AgentForge base class, only to match a shape. This also means test
 doubles (Section 9, `ARCHITECTURE.md`) satisfy these interfaces for free, with no shared
-base class to maintain. Validated for real in Phase 2: every one of `agentforge.tools`'s
-adapters (Python function, REST, OpenAPI, MCP, database query) implements `Tool` purely
-by shape, registered as a plain `(ToolDefinition, handler)` pair — none of them subclass
-anything. Validated again in Phase 3: `agentforge.models.providers`' adapters (OpenAI,
-Anthropic, local/OpenAI-compatible) implement `ModelProvider` the same way, and
-`ModelGateway` itself also satisfies `ModelProvider` purely by shape, so it composes
-with or substitutes for a bare adapter anywhere one is expected. Validated a third and
-fourth time in Phase 4 and Phase 8: `agentforge.agents.checkpoint`'s two `CheckpointStore`
-implementations and `agentforge.memory.store`'s two `MemoryStore` implementations
-satisfy their protocols the same way — plus two narrower structural protocols
-(`ToolCatalog`/`ToolExecutorProtocol` in Phase 4, `MemoryWriter` in Phase 8) that let
-`agents` depend on `tools`'/`memory`'s real shape without ever importing their concrete
-modules.
+base class to maintain. Validated for real in the tool execution framework: every one
+of `agentforge.tools`'s adapters (Python function, REST, OpenAPI, MCP, database query)
+implements `Tool` purely by shape, registered as a plain `(ToolDefinition, handler)`
+pair — none of them subclass anything. Validated again in the model inference
+gateway: `agentforge.models.providers`' adapters (OpenAI, Anthropic,
+local/OpenAI-compatible) implement `ModelProvider` the same way, and `ModelGateway`
+itself also satisfies `ModelProvider` purely by shape, so it composes with or
+substitutes for a bare adapter anywhere one is expected. Validated a third and fourth
+time in the agent engine and memory subsystem: `agentforge.agents.checkpoint`'s two
+`CheckpointStore` implementations and `agentforge.memory.store`'s two `MemoryStore`
+implementations satisfy their protocols the same way — plus two narrower structural
+protocols (`ToolCatalog`/`ToolExecutorProtocol` in the agent engine, `MemoryWriter` in
+the memory subsystem) that let `agents` depend on `tools`'/`memory`'s real shape
+without ever importing their concrete modules.
 
 ## Consequences
 
-- Operating three datastores (Postgres, Qdrant, Redis) from Phase 4 onward is more
-  infrastructure than a single-database design, accepted for the retrieval and ephemeral-
-  state reasons above — but infra is still introduced per-phase (Qdrant isn't stood up
-  until Phase 7 actually needs it; Redis not until Phase 9), not all three on day one.
-- The DAG/concurrency model shipped directly in Phase 4 rather than being deferred —
-  `react` (the simpler linear loop) and the two DAG-based strategies are three
-  interchangeable implementations of the same `ExecutionStrategy` shape from day one,
-  so no interface had to be reshaped once concurrency actually landed.
-- Keeping the Budget Controller a no-op/fixed-policy stub through Phases 4–10 (with a
-  real adaptive implementation only in Phase 11) means the interface exists long before
-  its real implementation — acceptable because the interface itself is cheap, and the
-  alternative (adding it retroactively in Phase 11) would require re-touching every
-  subsystem that consults it. The fixed-policy budget *enforcement* every strategy
-  actually uses today (`agents.budget`) is deliberately a separate, simpler mechanism
-  from this `BudgetController` interface, not an early implementation of it.
+- Operating three datastores (Postgres, Qdrant, Redis) once the agent engine landed is
+  more infrastructure than a single-database design, accepted for the retrieval and
+  ephemeral-state reasons above — but infra is still introduced only once something
+  actually needs it (Qdrant wasn't stood up until the retrieval infrastructure needed
+  it; Redis not until observability did), not all three on day one.
+- The DAG/concurrency model shipped directly in the agent engine rather than being
+  deferred — `react` (the simpler linear loop) and the two DAG-based strategies are
+  three interchangeable implementations of the same `ExecutionStrategy` shape from day
+  one, so no interface had to be reshaped once concurrency actually landed.
+- Keeping the Budget Controller a no-op/fixed-policy stub for a long stretch (with a
+  real adaptive implementation only once adaptive budget-aware execution was built)
+  means the interface exists long before its real implementation — acceptable because
+  the interface itself is cheap, and the alternative (adding it retroactively) would
+  require re-touching every subsystem that consults it. The fixed-policy budget
+  *enforcement* every strategy actually uses today (`agents.budget`) is deliberately a
+  separate, simpler mechanism from this `BudgetController` interface, not an early
+  implementation of it.
 
 ## References
 

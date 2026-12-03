@@ -2,8 +2,8 @@
 
 Every number in this document comes from actually running
 `agentforge models compare --models llama3.2:3b` against a real local Ollama server on
-the development machine this session (`docs/progress-log.md` has the full Phase 3
-entry). Reproduce with:
+the development machine this session (`docs/progress-log.md` has the full model
+inference gateway entry). Reproduce with:
 
 ```bash
 uv run agentforge models compare --models llama3.2:3b
@@ -87,8 +87,9 @@ document is where the measured, more nuanced reliability picture actually lives.
   a general claim about this model's reliability across broader prompts.
 - **Throughput wasn't isolated from cold-start effects.** The five calls ran back to
   back in one process; no attempt was made to separate a cold first call from a warmed
-  steady state (c.f. Phase 6/7's embedding-cache cold-vs-warm measurement, which *did*
-  separate those — this comparison suite didn't need to for its purpose).
+  steady state (c.f. the chunking/retrieval infrastructure's embedding-cache
+  cold-vs-warm measurement, which *did* separate those — this comparison suite didn't
+  need to for its purpose).
 - **The `qa01` grounded-QA task's passage is itself a fact about this very project**
   (the loghub Linux log sample) — deliberately chosen so grounding could be verified
   by a human reading the passage, same reasoning as the retrieval eval set's

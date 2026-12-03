@@ -1,13 +1,13 @@
-# OTel Demo reference application (Phase 5)
+# OTel Demo reference application
 
 The reference application: real incident investigation against a real, running
-multi-service system. Combines Phase 4's agent engine, Phase 8's memory, and this
-phase's new tool adapters and fault-injection harness.
+multi-service system. Combines the agent engine, the memory subsystem, and this
+reference application's own tool adapters and fault-injection harness.
 
 ## Pinned revision and deployment
 
 Pinned to upstream tag **`3.1.0`** (confirmed the latest stable release via
-`git ls-remote --tags` at the time this phase was implemented). Never forked or
+`git ls-remote --tags` at the time this was implemented). Never forked or
 modified — `scripts/otel_demo.sh` shallow-clones that exact tag into `.otel-demo/`
 (gitignored) and runs the upstream's own, unmodified compose files.
 
@@ -18,7 +18,7 @@ modified — `scripts/otel_demo.sh` shallow-clones that exact tag into `.otel-de
 ```
 
 Runs `compose.yaml` + `compose.observability.yaml` only — not `compose.full.yaml`
-(Kafka, `accounting`, `fraud-detection`): no tool this phase builds needs them, and
+(Kafka, `accounting`, `fraud-detection`): no tool this reference application builds needs them, and
 leaving them out keeps the resource footprint down. The observability overlay is
 what actually starts Jaeger, Prometheus, OpenSearch, and Grafana — the base compose
 file alone does not.
@@ -28,7 +28,7 @@ Once up: frontend `http://localhost:8080`, Jaeger UI `http://localhost:8080/jaeg
 Prometheus `http://localhost:9090`, Grafana `http://localhost:3000`, flagd-ui
 `http://localhost:4000`.
 
-**Real resource usage** (measured live, Phase 5, `docker stats --no-stream` against
+**Real resource usage** (measured live, `docker stats --no-stream` against
 the full running stack including `load-generator` actively generating traffic): ~3.0GB
 RSS total across the 24 live containers (`opensearch` and `load-generator` are the two
 largest at ~850MB/~550MB; most application services sit well under 100MB each).
@@ -84,10 +84,10 @@ unverified before standing the stack up, and both turned out wrong):
 | `get_service_dependencies` | Jaeger | `service_dependencies.py` |
 | `query_metrics` | Prometheus | Raw PromQL string argument — PromQL is itself read-only, so this is safe without a query builder |
 | `get_service_health` | Prometheus | Derived RED metrics (request rate, error rate, p95 latency) — never fabricated |
-| `query_logs` | OpenSearch | `log_query.py` (named to avoid colliding with the existing Phase 2 `integrations/log_query.py`, which is unrelated and untouched) |
-| `search_source_code` | the pinned checkout | Generalized from Phase 2's `source_code_search` (now takes an explicit `root`/`tool_name`) rather than duplicated |
-| `search_documentation` | — | **Not a new tool** — this is the existing Phase 2 `knowledge_retrieval` tool, already wrapping Phase 6/7's retrieval stack. Stated explicitly here rather than silently skipped |
-| `retrieve_similar_incidents` | Phase 8 episodic memory | Thin wrapper over `EpisodicMemory.query_similar` |
+| `query_logs` | OpenSearch | `log_query.py` (named to avoid colliding with the existing tool execution framework's `integrations/log_query.py`, which is unrelated and untouched) |
+| `search_source_code` | the pinned checkout | Generalized from the tool execution framework's `source_code_search` (now takes an explicit `root`/`tool_name`) rather than duplicated |
+| `search_documentation` | — | **Not a new tool** — this is the existing `knowledge_retrieval` tool, already wrapping the retrieval infrastructure's stack. Stated explicitly here rather than silently skipped |
+| `retrieve_similar_incidents` | the memory subsystem's episodic memory | Thin wrapper over `EpisodicMemory.query_similar` |
 | `generate_incident_report` | — | Deterministic validator, not a model call — rejects an evidence-free report (`IncidentReportRejectedError`) |
 | `github_issue_create` | GitHub API | The only write-level tool; approval-gated, hardcoded to `settings.github_test_repo` |
 
@@ -178,11 +178,12 @@ below for the actual counts.
 
 ## The investigation agent
 
-No new strategy — reuses Phase 4's engine and Phase 8's memory unchanged.
+No new strategy — reuses the agent engine and the memory subsystem unchanged.
 `agents/sdk.py`'s `build_dependencies` now also builds a real `MemoryManager` (closing
-a real wiring gap found during this phase's exploration: `AgentDependencies.memory`
-was declared in Phase 8 but never actually constructed in the SDK's composition root
-until now) and registers all of this phase's tools.
+a real wiring gap found during this reference application's exploration:
+`AgentDependencies.memory` was declared in the memory subsystem but never actually
+constructed in the SDK's composition root until now) and registers all of this
+reference application's tools.
 
 ```bash
 uv run agentforge agent run-workflow incident --symptom "..." --model-id llama3.2:3b
@@ -191,8 +192,9 @@ uv run agentforge agent run-workflow incident --symptom "..." --model-id llama3.
 `IncidentReport` (the required final-output shape: symptoms, affected services,
 observations, alternative explanations, confidence, recommended remediation) is
 produced by `generate_incident_report`, which refuses an evidence-free call — the
-same anti-fabrication boundary pattern as `MemoryWriteRejectedError` (Phase 8) and
-`GroundingViolationError` (Phase 2).
+same anti-fabrication boundary pattern as the memory subsystem's
+`MemoryWriteRejectedError` and the tool execution framework's
+`GroundingViolationError`.
 
 ## Simulated vs. real, kept distinguishable
 
@@ -206,9 +208,10 @@ never left implicit.
 
 `github_issue_create` only registers when `GITHUB_TEST_REPO` (`owner/repo`) is
 configured; the repo is baked in at tool-build time, never an argument the model can
-supply. `requires_approval=True` routes every call through the existing
-`ApprovalPolicy` (Phase 2) — `AutoDenyApprovalPolicy`, the default everywhere, means
-this creates nothing unattended. There is no remediation tool of any kind.
+supply. `requires_approval=True` routes every call through the tool execution
+framework's existing `ApprovalPolicy` — `AutoDenyApprovalPolicy`, the default
+everywhere, means this creates nothing unattended. There is no remediation tool of
+any kind.
 
 ## Real live verification
 
@@ -284,11 +287,11 @@ read-only, but this does mean a malformed or resource-heavy query is possible; n
 query-complexity guard was added (matches this project's "don't build infrastructure
 ahead of actual need" convention — revisit only if a real problem shows up). Five
 golden scenarios cover five fault categories at one scenario each — not an
-exhaustive fault matrix; Phase 10 may extend this list. `grafana` crash-loops in this
-environment (observed `exit 139`/SIGSEGV on every restart) and was left alone rather
-than debugged — no tool in this phase uses it, Jaeger/Prometheus/OpenSearch/flagd are
-all independently healthy without it, and chasing an unrelated container's crash
-loop was out of this phase's scope. `recommendation`'s Docker healthcheck
+exhaustive fault matrix; the evaluation harness may extend this list. `grafana`
+crash-loops in this environment (observed `exit 139`/SIGSEGV on every restart) and
+was left alone rather than debugged — no tool here uses it, Jaeger/Prometheus/
+OpenSearch/flagd are all independently healthy without it, and chasing an unrelated
+container's crash loop was out of scope. `recommendation`'s Docker healthcheck
 (`nc -z localhost 9001`) always fails because the upstream image has no `nc` binary —
 a real upstream packaging defect, not fixed here (no forking the image); its actual
 gRPC server was confirmed live via `/proc/net/tcp6` to be up and serving throughout,
