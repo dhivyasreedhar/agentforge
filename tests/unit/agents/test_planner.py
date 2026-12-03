@@ -77,6 +77,31 @@ async def test_plan_tolerates_tool_name_nested_inside_tool_arguments() -> None:
     assert plan.steps[0].tool_arguments == {"query": "x"}
 
 
+async def test_plan_tolerates_step_id_used_as_tool_name_with_null_tool_name() -> None:
+    """A second real, reproducible quirk observed live against llama3.2:3b: it
+    sometimes names the step_id after the tool itself and leaves tool_name null,
+    as if naming the step were enough.
+    """
+
+    plan_with_null_tool_name: dict[str, Any] = {
+        "steps": [
+            {
+                "step_id": "search",
+                "description": "search for the bug",
+                "kind": "tool_call",
+                "tool_name": None,
+            }
+        ]
+    }
+    model = FakeModelProvider(responses=[_response(plan_with_null_tool_name)])
+    catalog = FakeToolCatalog([make_tool_definition("search")])
+    planner = StructuredPlanner(model=model, model_id="fake-model", tool_catalog=catalog)
+
+    plan = await planner.plan("find the bug", [])
+
+    assert plan.steps[0].tool_name == "search"
+
+
 async def test_plan_rejects_a_step_naming_an_unknown_tool() -> None:
     bad_plan: dict[str, Any] = {
         "steps": [

@@ -13,6 +13,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
+
 from agentforge.agents.checkpoint import InMemoryCheckpointStore, PostgresCheckpointStore
 from agentforge.agents.orchestrator import AgentOrchestrator
 from agentforge.agents.runtime import AgentDependencies, OnEvent
@@ -21,6 +23,7 @@ from agentforge.core.models import AgentState, AgentTask, ExecutionEvent, Execut
 from agentforge.core.protocols import CheckpointStore
 from agentforge.integrations.github_common import build_github_client
 from agentforge.integrations.registry_setup import build_default_registry
+from agentforge.memory.factory import build_memory_manager
 from agentforge.models.capability_registry import ModelCapabilityRegistry
 from agentforge.models.gateway import ModelGateway
 from agentforge.models.providers.anthropic import AnthropicProvider, build_anthropic_client
@@ -36,13 +39,20 @@ DEFAULT_MODEL_REGISTRY_CONFIG = Path("configs/models/registry.yaml")
 
 @asynccontextmanager
 async def build_dependencies(
-    settings: Settings | None = None, *, on_event: OnEvent | None = None
+    settings: Settings | None = None,
+    *,
+    on_event: OnEvent | None = None,
+    scenario_id: str | None = None,
 ) -> AsyncIterator[AgentDependencies]:
     """Wires real Phase 2 tools + Phase 3 model gateway + a `CheckpointStore`
     (`PostgresCheckpointStore` when `settings.database_url` is configured, else
     `InMemoryCheckpointStore` — honestly process-local only, per its own docstring)
-    into one `AgentDependencies`, and tears every opened client/connection back down
-    on exit.
+    + (Phase 8, closing a real wiring gap found during Phase 5's exploration — this
+    was declared on `AgentDependencies.memory` but never actually built here) a real
+    `MemoryManager` into one `AgentDependencies`, and tears every opened
+    client/connection back down on exit. `scenario_id`, set only when this run
+    investigates a deliberately injected `scenarios.fault_injector` fault, is
+    threaded into the `generate_incident_report` tool (Phase 5).
     """
 
     settings = settings or get_settings()
@@ -51,45 +61,74 @@ async def build_dependencies(
     anthropic_client = build_anthropic_client(settings)
     local_client = build_local_model_client(settings)
     github_client = build_github_client(settings)
+    jaeger_client = httpx.AsyncClient(base_url=str(settings.otel_demo_jaeger_url), timeout=15.0)
+    prometheus_client = httpx.AsyncClient(
+        base_url=str(settings.otel_demo_prometheus_url), timeout=15.0
+    )
+    opensearch_client = httpx.AsyncClient(
+        base_url=str(settings.otel_demo_opensearch_url), timeout=15.0
+    )
     postgres_store: PostgresCheckpointStore | None = None
     try:
-        gateway = ModelGateway(
-            {
-                "openai": OpenAIProvider(client=openai_client, registry=registry),
-                "anthropic": AnthropicProvider(client=anthropic_client, registry=registry),
-                "local": LocalOpenAICompatibleProvider(client=local_client, registry=registry),
-            },
-            registry,
-        )
-        tool_registry = build_default_registry(settings, github_client=github_client)
-        executor = ToolExecutor(tool_registry)
+        async with build_memory_manager(settings) as memory:
+            gateway = ModelGateway(
+                {
+                    "openai": OpenAIProvider(client=openai_client, registry=registry),
+                    "anthropic": AnthropicProvider(client=anthropic_client, registry=registry),
+                    "local": LocalOpenAICompatibleProvider(client=local_client, registry=registry),
+                },
+                registry,
+            )
+            tool_registry = build_default_registry(
+                settings,
+                github_client=github_client,
+                jaeger_client=jaeger_client,
+                prometheus_client=prometheus_client,
+                opensearch_client=opensearch_client,
+                episodic=memory.episodic,
+                scenario_id=scenario_id,
+            )
+            executor = ToolExecutor(tool_registry)
 
-        checkpoint_store: CheckpointStore
-        if settings.database_url is not None:
-            postgres_store = PostgresCheckpointStore(str(settings.database_url))
-            await postgres_store.connect()
-            checkpoint_store = postgres_store
-        else:
-            checkpoint_store = InMemoryCheckpointStore()
+            checkpoint_store: CheckpointStore
+            if settings.database_url is not None:
+                postgres_store = PostgresCheckpointStore(str(settings.database_url))
+                await postgres_store.connect()
+                checkpoint_store = postgres_store
+            else:
+                checkpoint_store = InMemoryCheckpointStore()
 
-        yield AgentDependencies(
-            model=gateway,
-            tool_catalog=tool_registry,
-            tool_executor=executor,
-            checkpoint_store=checkpoint_store,
-            on_event=on_event,
-        )
+            yield AgentDependencies(
+                model=gateway,
+                tool_catalog=tool_registry,
+                tool_executor=executor,
+                checkpoint_store=checkpoint_store,
+                on_event=on_event,
+                memory=memory,
+            )
     finally:
         if postgres_store is not None:
             await postgres_store.aclose()
-        for client in (openai_client, anthropic_client, local_client, github_client):
+        for client in (
+            openai_client,
+            anthropic_client,
+            local_client,
+            github_client,
+            jaeger_client,
+            prometheus_client,
+            opensearch_client,
+        ):
             await client.aclose()
 
 
 async def run_agent_task(
-    task: AgentTask, *, settings: Settings | None = None, on_event: OnEvent | None = None
+    task: AgentTask,
+    *,
+    settings: Settings | None = None,
+    on_event: OnEvent | None = None,
+    scenario_id: str | None = None,
 ) -> ExecutionResult:
-    async with build_dependencies(settings, on_event=on_event) as deps:
+    async with build_dependencies(settings, on_event=on_event, scenario_id=scenario_id) as deps:
         orchestrator = AgentOrchestrator(deps)
         state = await orchestrator.start(task)
         return orchestrator.build_result(state)

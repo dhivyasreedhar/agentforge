@@ -592,15 +592,69 @@ class StepBudget(BaseModel):
     max_tokens: NonNegativeInt
 
 
+FaultCategory = Literal[
+    "latency",
+    "failed_requests",
+    "resource_pressure",
+    "configuration_error",
+    "dependency_failure",
+]
+
+
 class GoldenScenario(BaseModel):
     """A ground-truth evaluation scenario, manufactured via fault injection.
-    See docs/RESEARCH_PLAN.md and docs/DATA_SOURCES.md.
+    See docs/RESEARCH_PLAN.md, docs/DATA_SOURCES.md, and (Phase 5) docs/OTEL_DEMO.md.
     """
 
     scenario_id: str
+    category: FaultCategory
     injected_fault: str
+    flag_variant: str = "on"
+    """The variant `FaultInjector.activate` writes for `injected_fault` — not
+    always literally `"on"`: live verification (Phase 5) found at least one real
+    flag (`imageSlowLoad`) whose variants are duration-valued (`"10sec"`/`"5sec"`/
+    `"off"`), with no `"on"` variant at all. `flagd`'s own `defaultVariant` is
+    always `"off"` for every flag used here — that's what `FaultInjector.restore`
+    reverts to, a separate thing from this field.
+    """
     expected_service: str
     expected_root_cause: str
+    symptom: str
+    """What an operator would observe, phrased without naming the injected fault or
+    root cause — the actual goal text handed to a blind investigation (see
+    `agents.workflows.build_incident_investigation_task`). Keeping this separate
+    from `expected_root_cause` is what keeps the investigation honest: the
+    ground truth is never leaked into the agent's own prompt.
+    """
+
+
+class IncidentReport(BaseModel):
+    """The required shape of an investigation's final output (Phase 5): every field
+    is evidence-backed, never a bare model assertion. `generate_incident_report`
+    (the tool that constructs this) rejects a call with no `observations` or no
+    `affected_services` via `IncidentReportRejectedError` — see
+    `agentforge.integrations.otel_demo.incident_report`.
+    """
+
+    symptoms: list[str]
+    affected_services: list[str]
+    observations: list[str]
+    """Each entry is expected to carry its own citation back to a tool result,
+    same spirit as `EvidenceReference.citation` — a free-floating claim with no
+    citation is still accepted at the type level (this model doesn't parse
+    citation syntax) but the investigation workflow's goal text directs the agent
+    to always include one.
+    """
+    alternative_explanations: list[str] = Field(default_factory=list)
+    confidence: float = Field(ge=0.0, le=1.0)
+    recommended_remediation: str
+    scenario_id: str | None = None
+    """Set only when this report investigates a deliberately injected
+    `GoldenScenario` fault — `None` for an organic, non-simulated investigation.
+    This is the field that keeps simulated scenarios and real observed telemetry
+    distinguishable (see docs/OTEL_DEMO.md).
+    """
+    generated_at: datetime
 
 
 class MetricResult(BaseModel):

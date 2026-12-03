@@ -48,6 +48,14 @@ was current when each was written (append-only, never renamed) — its "Phase 4"
 the agent-engine insertion, and its "Phase 8" entry (this reordering) explains the memory
 phase and the backfill together.
 
+A later request expanded Phase 5's scope (no renumbering needed — this is a scope
+change, not an insertion/removal): originally just "stand up the demo + read-only tool
+integrations," it now also builds the fault-injection harness and golden scenarios
+that were going to be built from scratch inside Phase 10. Phase 10 is narrowed in
+return — it now only adds scoring/regression-tracking on top of the scenarios Phase 5
+already built, rather than building the scenarios itself too. No other phase's number
+changes.
+
 | # | Phase | Status |
 |---|---|---|
 | 0 | Foundations | **Done** |
@@ -55,12 +63,12 @@ phase and the backfill together.
 | 2 | Universal tool execution framework | **Done** |
 | 3 | Provider-independent model inference gateway | **Done** |
 | 4 | Stateful multi-step agent reasoning & execution engine | **Done** |
-| 5 | OTel Demo environment + OTel-specific tool integrations | Not started |
+| 5 | OTel Demo reference application (incl. fault injection) | **Done** |
 | 6 | Document processing & chunking | **Done** |
 | 7 | Embeddings & hybrid RAG | **Done** |
 | 8 | Memory & context management | **Done** |
 | 9 | Observability | Not started |
-| 10 | Evaluation harness | Not started |
+| 10 | Evaluation harness (scoring/regression over Phase 5's scenarios) | Not started |
 | 11 | Adaptive budget-aware execution (research contribution) | Not started |
 
 ---
@@ -304,26 +312,72 @@ approve}` CLI commands.
 **Infra introduced**: PostgreSQL (checkpoint state + event log — reused by Phase 5's OTel
 Demo persistence and Phase 8's memory records; no new store added either phase).
 
-### Phase 5 — OTel Demo environment + OTel-specific tool integrations
+### Phase 5 — OTel Demo reference application
 
-**Scope**: Stand up the OpenTelemetry Demo via docker-compose. Build read-only tool
-integrations, registered through Phase 2's universal tool registry rather than invented
-ad hoc, confirmed against the running demo (trace query, metric query, log query, source
-reader — exact backends per `DATA_SOURCES.md`, confirmed not assumed). The
-"minimal tool-using agent" half of this phase's original scope is superseded by Phase
-4's real engine/SDK — a real investigation against the demo now runs through Phase 4's
-`agentforge agent run-workflow`, not a bespoke demo-only loop.
+**Scope** (expanded from the original one-paragraph sketch — see the reordering note
+below): stand up the real OpenTelemetry Demo, pinned to a specific upstream revision,
+via its own unmodified docker-compose files (`scripts/otel_demo.sh`). Build real,
+read-only tool integrations against its actual observability backends — Jaeger
+(traces), Prometheus (metrics), OpenSearch (logs) — registered through Phase 2's
+universal tool registry, confirmed against the running demo, not assumed (per
+`docs/DATA_SOURCES.md`'s standing commitment): `search_traces`, `get_trace`,
+`query_metrics`, `get_service_health`, `get_service_dependencies`, `query_logs`,
+`search_source_code` (over the pinned checkout). `search_documentation` is the
+existing Phase 2 `knowledge_retrieval` tool, not a duplicate. A controlled
+fault-injection harness (`agentforge.scenarios`) using the demo's own `flagd`
+feature-flag service — a safe, config-file-only "local environment change," never a
+fork or source edit — with five golden scenarios (one per requested fault category:
+latency, failed requests, resource pressure, configuration error, dependency
+failure), each recording real experiment metadata (baseline/observed telemetry,
+activation/restoration status). An investigation agent — reusing Phase 4's engine and
+Phase 8's memory unchanged, not a new strategy — that combines all of the above plus
+`retrieve_similar_incidents` (Phase 8's episodic memory) and must finish with
+`generate_incident_report`, which rejects an evidence-free report
+(`IncidentReportRejectedError`). An approval-gated `github_issue_create` tool, hard-
+pinned to one operator-authorized test repository, never autonomous. The "minimal
+tool-using agent" half of this phase's original scope is superseded by Phase 4's real
+engine/SDK — an investigation runs through `agentforge agent run-workflow incident` /
+`agentforge scenarios run`, not a bespoke demo-only loop. This phase absorbs
+*building* the fault-injection harness and golden scenarios that Phase 10 was
+originally going to build from scratch — Phase 10 now only adds scoring/regression-
+tracking on top of these same scenarios (see that phase's updated scope below).
 
-**Exit criteria**:
-- OTel Demo reachable locally via documented `docker compose up` command.
-- Each tool adapter has a passing contract test against the live demo.
-- An end-to-end test: run a real investigation via Phase 4's agent engine, get back a
-  real model-generated answer referencing real tool output from the live demo.
-- Reported token/cost/latency for that run comes from Phase 3's Model Gateway's actual
-  response data, not an estimate.
+**Exit criteria — met, with real numbers**:
+- OTel Demo (pinned tag `3.1.0`) reachable locally via `scripts/otel_demo.sh up`
+  (`compose.yaml` + `compose.observability.yaml`, no `compose.full.yaml` — Kafka/
+  accounting/fraud-detection aren't needed by any tool this phase builds).
+- Real backends confirmed from the pinned checkout's own config, resolving
+  `docs/DATA_SOURCES.md`'s "not verified" log-backend row: Jaeger v2 (traces,
+  `jaeger_query` extension), Prometheus (metrics, OTLP receiver), OpenSearch (logs,
+  index `otel-logs-*`).
+- All 6 contract tests in `tests/integration/test_otel_demo_live.py` passed against
+  the real running demo. All 5 golden scenarios' fault injection confirmed working
+  end to end (inject → investigate → restore → record) against real flagd; 3 of the
+  5 categories also produced a complete real investigation via real local Ollama
+  (`llama3.2:3b`) with real `FaultInjectionRecord`s and real gathered evidence —
+  captured, including the honest shortfalls, in `docs/OTEL_DEMO.md`'s "Real live
+  verification" section.
+- Real bugs found and fixed via this live testing (full detail in
+  `docs/OTEL_DEMO.md`): a `FaultInjector.restore` bug where the flag's original
+  variant was re-read from the file *after* `activate` had already overwritten it
+  (caught by a unit test before this ever reached live infra); Jaeger/OpenSearch/
+  flagd actually publish on random ephemeral host ports, not the fixed ports
+  originally assumed; `get_service_dependencies` sent the wrong Jaeger API
+  parameters; the `span_metrics` connector's real metric names are prefixed
+  (`traces_span_metrics_*`), not the bare names assumed; a confirmation race
+  condition and a missing-rollback-on-failure gap in `FaultInjector`, both only
+  observable against real flagd timing; two scenarios needed per-flag activation
+  values the harness hadn't modeled at all. A second real `StructuredPlanner` quirk
+  against `llama3.2:3b` (naming a step after its own tool and leaving `tool_name`
+  null) was also found and fixed with a tested fallback.
+- Reported token/cost/latency for each investigation comes from Phase 3's Model
+  Gateway's actual response data, not an estimate. The local model's own planning
+  reliability is reported honestly as a real, load-bearing limitation of this
+  reference setup, not glossed over.
 
-**Infra introduced**: OTel Demo (docker-compose); PostgreSQL already introduced in
-Phase 4.
+**Infra introduced**: OTel Demo (its own docker-compose, pinned, unforked — see
+`docs/OTEL_DEMO.md`); PostgreSQL/Qdrant already introduced in Phases 4/7 (no new
+store this phase).
 
 ### Phase 6 — Document processing & chunking
 
@@ -516,15 +570,20 @@ added Redis — see the reordering note above).
 
 ### Phase 10 — Evaluation harness
 
-**Scope**: Golden incident scenarios manufactured via the OTel Demo's feature-flag fault
-injection (the eval-mode-only tool from `ARCHITECTURE.md` Section 8), each with a recorded
-ground-truth root cause. Scoring on accuracy (vs. ground truth), cost, and latency.
-Regression tracking across runs over time, stored in Postgres.
+**Scope** (narrowed — Phase 5 already built the golden scenarios and the
+fault-injection harness that *manufactures* them; this phase no longer builds either):
+score `agentforge.scenarios`' five golden scenarios' investigation runs for accuracy
+(the agent's `IncidentReport` vs. the scenario's `expected_root_cause`), cost, and
+latency (`EvaluationMetric.score(run, GoldenScenario) -> MetricResult`, both already
+declared in `core.models`/`core.protocols`/`ARCHITECTURE.md` Section 2 as Phase 0
+stubs). Regression tracking across runs over time, stored in Postgres. May add further
+golden scenarios beyond Phase 5's five if that phase's coverage turns out too narrow,
+but extending the existing `agentforge.scenarios.definitions` list, not a second
+fault-injection mechanism.
 
-**Exit criteria**: at least a handful of golden scenarios exist, each reproducible on
-demand; running the full set produces a scored report with real numbers, stored for
-future regression comparison — no number in that report is asserted before this phase
-actually runs it.
+**Exit criteria**: running the full scenario set produces a scored report with real
+numbers, stored for future regression comparison — no number in that report is
+asserted before this phase actually runs it.
 
 **Infra introduced**: none new.
 

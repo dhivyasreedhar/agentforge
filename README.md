@@ -5,22 +5,26 @@ agents. Its reference application is autonomous engineering-incident investigati
 against the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo).
 Its original research contribution is **adaptive, budget-aware agent execution**.
 
-**Status: Phases 0–4 and 6–8 done** — Phases 5, 9, 10, 11 not started (see
+**Status: Phases 0–8 done** — Phases 9, 10, 11 not started (see
 `docs/ROADMAP.md` for the current phase table and why the numbering isn't sequential
 by name). A real multi-step agent loop exists (Phase 4): three interchangeable
 execution strategies, DAG planning with explicit dependencies, budgets, Postgres
 checkpointing/resume, human approval for writes, and a CLI/SDK — plus a standalone
 memory subsystem (Phase 8): five memory kinds with provenance/confidence/versioning, an
 anti-hallucination write-policy gate, and a multi-source, token-budgeted context
-assembler. What exists today: the project scaffold (Phase 0), a config-driven ingestion
-pipeline (Phase 1) pulling real documents from five public sources, a reusable
-asynchronous tool execution engine (Phase 2) with five adapter kinds and seven real
-integrations, a provider-independent model inference gateway (Phase 3) with real
-OpenAI/Anthropic/local-model adapters, the agent reasoning/execution engine (Phase 4), a
-chunking subsystem (Phase 6) with five comparable strategies, a retrieval infrastructure
-(Phase 7) — embeddings, Qdrant indexing, and eight retrieval strategies (dense, sparse,
-hybrid, filtered, reranked, parent-child, query decomposition, multi-hop) — turning
-those chunks into a queryable, benchmarked knowledge base, and the memory & context
+assembler — plus the reference application itself (Phase 5): the real OTel Demo
+(pinned revision), real Jaeger/Prometheus/OpenSearch tool adapters, a fault-injection
+harness with five golden scenarios, and an investigation agent that must finish with
+an evidence-backed `IncidentReport`. What exists today: the project scaffold (Phase 0),
+a config-driven ingestion pipeline (Phase 1) pulling real documents from five public
+sources, a reusable asynchronous tool execution engine (Phase 2) with five adapter
+kinds and real integrations, a provider-independent model inference gateway (Phase 3)
+with real OpenAI/Anthropic/local-model adapters, the agent reasoning/execution engine
+(Phase 4), the OTel Demo reference application (Phase 5), a chunking subsystem
+(Phase 6) with five comparable strategies, a retrieval infrastructure (Phase 7) —
+embeddings, Qdrant indexing, and eight retrieval strategies (dense, sparse, hybrid,
+filtered, reranked, parent-child, query decomposition, multi-hop) — turning those
+chunks into a queryable, benchmarked knowledge base, and the memory & context
 management subsystem (Phase 8). See `docs/ROADMAP.md` for what each later phase adds,
 and `docs/ARCHITECTURE.md` for the target design everything here builds toward.
 
@@ -241,6 +245,34 @@ memory-enabled runs against a conversation-history-only baseline, plus a
 poisoned-memory variant measuring incorrect-memory influence — run for real against
 local Ollama; see `docs/MEMORY.md` for the real results and methodology.
 
+## OTel Demo reference application (Phase 5)
+
+The real OpenTelemetry Demo, pinned to upstream tag `3.1.0`, stood up via its own
+unmodified docker-compose files — never forked. Real tool adapters against its real
+backends: Jaeger (traces), Prometheus (metrics, incl. derived RED-metric service
+health), OpenSearch (logs), plus the pinned source checkout. A fault-injection harness
+(`agentforge.scenarios`) toggles the demo's own `flagd` feature flags — a safe,
+config-file-only local change, never a source/image edit — across five golden
+scenarios (one per fault category: latency, failed requests, resource pressure,
+configuration error, dependency failure), recording real experiment metadata
+(baseline/observed telemetry, restoration status). The investigation agent reuses
+Phase 4's engine and Phase 8's memory unchanged and must finish with an
+evidence-backed `IncidentReport` — a report with no supporting observations is
+rejected outright. The only write-level tool, `github_issue_create`, is
+approval-gated and hardcoded to one operator-authorized test repository; there is no
+remediation tool of any kind.
+
+```bash
+./scripts/otel_demo.sh up
+uv run agentforge scenarios list
+uv run agentforge scenarios run failed-requests-cart-failure --model-id llama3.2:3b
+uv run agentforge agent run-workflow incident --symptom "..." --model-id llama3.2:3b
+./scripts/otel_demo.sh down
+```
+
+See `docs/OTEL_DEMO.md` for the full writeup, including real resource usage and
+end-to-end investigation results.
+
 ## API
 
 ```bash
@@ -280,11 +312,13 @@ src/agentforge/
 │   └── embedding/   # providers, cache, indexer, Qdrant schema — implemented (Phase 7)
 ├── retrieval/       # 8 retrieval strategies, context assembler, evaluation — implemented (Phase 7)
 ├── tools/           # registry, executor, 5 adapter kinds (Python/REST/OpenAPI/MCP/DB) — implemented (Phase 2)
-├── integrations/    # knowledge retrieval, GitHub, Postgres, source/log search tools — implemented (Phase 2)
+├── integrations/    # knowledge retrieval, GitHub, Postgres, source/log search tools,
+│                    #   + otel_demo/ (Jaeger/Prometheus/OpenSearch tools) — implemented (Phases 2, 5)
+├── scenarios/       # fault-injection harness, golden scenarios — implemented (Phase 5)
 ├── models/          # Model Gateway, capability registry, OpenAI/Anthropic/local adapters — implemented (Phase 3)
 ├── agents/          # planning, orchestration, budget control, 3 execution strategies — implemented (Phase 4)
 ├── memory/          # working/session/episodic/semantic/procedural, write policy, context assembler — implemented (Phase 8)
-├── evaluation/      # golden-scenario evaluation harness — empty until Phase 10
+├── evaluation/      # scoring/regression over Phase 5's golden scenarios — empty until Phase 10
 └── observability/   # event streaming, self-instrumentation — empty until Phase 9
 ```
 
@@ -297,8 +331,11 @@ responsibility — no placeholder classes or unused abstractions.
 - `docs/DATA_FLOW.md` — ingestion and investigation data flow, with diagrams
 - `docs/ROADMAP.md` — phase-by-phase plan and status
 - `docs/RESEARCH_PLAN.md` — the adaptive budget-aware execution research contribution
-- `docs/DATA_SOURCES.md` — every data source used (Phase 1's ingestion sources, verified;
-  the eventual investigation agent's telemetry sources, design-only)
+- `docs/DATA_SOURCES.md` — every data source used (Phase 1's ingestion sources and
+  Phase 5's OTel Demo telemetry sources, both verified)
+- `docs/OTEL_DEMO.md` — Phase 5's OTel Demo reference application: pinned deployment,
+  tool-to-backend mapping, the fault-injection harness and golden scenarios, real bugs
+  found via live verification, and real end-to-end investigation results
 - `docs/TOOLS.md` — Phase 2's tool execution framework: how to register a new tool, the
   `$ref` dependency mechanism, and the dependency graph's real (non-LLM) matching
 - `docs/MODEL_PROVIDERS.md` — Phase 3's model inference gateway: how to add a new

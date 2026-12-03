@@ -273,18 +273,27 @@ agentforge/
 │   │                      #   write-policy gating, scoring/dedup/expiration, the
 │   │                      #   multi-source context assembler — real as of Phase 8
 │   ├── tools/             # typed tool registration/discovery (the Tool protocol's home)
-│   ├── integrations/      # concrete tool adapters: OTel Demo trace/metric/log query,
-│   │                      #   source reader, eval-only feature-flag control
+│   ├── integrations/      # concrete tool adapters, incl. integrations/otel_demo/:
+│   │                      #   real Jaeger/Prometheus/OpenSearch query tools,
+│   │                      #   similar-incidents/incident-report tools — real as of
+│   │                      #   Phase 5 (fault injection itself lives in scenarios/, below,
+│   │                      #   never registered as a tool the agent can call)
+│   ├── scenarios/         # fault-injection harness + golden scenarios (GoldenScenario,
+│   │                      #   FaultInjector, run_scenario) — real as of Phase 5; depends
+│   │                      #   only on core, no cross-package exception needed
 │   ├── models/            # Model Gateway + provider adapters (frontier, open-weight)
 │   ├── observability/     # structured events, OTel self-instrumentation, streaming
-│   ├── evaluation/        # golden scenarios, scoring, regression tracking
+│   ├── evaluation/        # scoring/regression tracking over Phase 5's golden scenarios
 │   └── api/               # FastAPI app
 ├── tests/                  # mirrors src/agentforge/*
 ├── docs/
 ├── configs/                # non-Python config data (prompt templates, eval scenarios) — empty until needed
-├── data/                   # local data (ingestion fixtures, golden scenarios) — gitignored contents
+├── data/                   # local data: ingestion fixtures, OTel Demo fault-injection
+│                           #   experiment logs (data/incidents/) — gitignored contents
 ├── experiments/            # Phase 11 research experiment scripts/outputs — gitignored contents
-└── scripts/                # one-off developer utility scripts
+├── .otel-demo/             # pinned upstream OTel Demo checkout (scripts/otel_demo.sh),
+│                           #   gitignored, never vendored into this repo's history
+└── scripts/                # one-off developer utility scripts (incl. otel_demo.sh)
 ```
 
 Every subpackage other than `core` may depend on `core`; subpackages do not depend on each
@@ -408,16 +417,32 @@ never papered over.
 - **Tool input validation**: every `Tool` declares a Pydantic `input_schema`; input is
   validated before execution. No tool constructs raw shell commands or SQL from model
   output — tool implementations take structured, typed arguments only.
-- **Read-only by default**: all OTel Demo tool adapters (trace/metric/log query, source
-  read) are read-only. The one exception — the feature-flag fault-injection tool used to
-  manufacture golden incidents — is a separate tool, registered only in evaluation-harness
-  mode, never available during a normal investigation run. This is a permission boundary,
-  not just a convention: the Tool Registry refuses to resolve it outside that mode.
-- **Filesystem sandboxing**: source-read tools are constrained to the OTel Demo checkout
-  path; path-traversal outside that root is rejected before any filesystem call.
+- **Read-only by default**: every OTel Demo tool adapter (`search_traces`/`get_trace`,
+  `query_metrics`/`get_service_health`, `query_logs`, `get_service_dependencies`,
+  `search_source_code`) is read-only (Phase 5). Fault injection is not a *tool* the
+  investigation agent can call at all — `agentforge.scenarios.FaultInjector` is a
+  separate harness invoked only by `agentforge scenarios run`/the eval harness, never
+  registered in the investigation agent's own `ToolRegistry`; the agent cannot inject a
+  fault into its own investigation.
+- **Write actions require explicit human approval, never autonomous remediation**:
+  `github_issue_create` (Phase 5) is the only write-level tool in the codebase. It's
+  approval-gated via the existing `ApprovalPolicy` mechanism (`AutoDenyApprovalPolicy`,
+  the default everywhere, means it creates nothing unattended) and defended by a
+  second, independent guard beyond approval: it's hardcoded at build time to one
+  operator-configured test repository (`settings.github_test_repo`), never an argument
+  the model/caller can supply. Every other tool in the codebase, including
+  `postgres_list_tables` (a fixed SQL template executed inside a real `START
+  TRANSACTION READ ONLY`, not merely labeled read-only, Phase 2), is read-only. There
+  is no remediation tool of any kind (no "restart service," "deploy," "scale") —
+  Phase 5's investigation agent can only report and, with explicit approval, file a
+  test-repo issue.
+- **Filesystem sandboxing**: source-read tools are constrained to a fixed root
+  (Phase 1's `data/raw/<source>/` for `source_code_search`, the pinned OTel Demo
+  checkout for `search_source_code`); path-traversal outside that root is rejected
+  before any filesystem call.
 - **Network egress allow-list**: tool HTTP calls are limited to a configured set of backend
-  URLs (Jaeger/Prometheus/log backend endpoints); a tool cannot be driven by model output
-  into calling an arbitrary URL.
+  URLs (Jaeger/Prometheus/OpenSearch/GitHub endpoints); a tool cannot be driven by model
+  output into calling an arbitrary URL.
 - **Secrets handling**: model API keys and DB credentials come from environment
   configuration, never committed, never logged. The cost/token ledger records *amounts*,
   not prompt/response content, so it can't leak secrets that happened to appear in a model

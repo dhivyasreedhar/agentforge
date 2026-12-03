@@ -87,6 +87,48 @@ def build_github_issue_investigation_task(
     )
 
 
+def build_incident_investigation_task(
+    symptom: str,
+    *,
+    model_id: str,
+    scenario_id: str | None = None,
+    strategy: AgentStrategy = "planner_executor_verifier",
+    budget: Budget = _DEFAULT_BUDGET,
+    max_replan_rounds: int = 3,
+) -> AgentTask:
+    """The OTel Demo reference investigation (Phase 5): combines live telemetry,
+    documentation, source code, and past investigations, and requires the agent to
+    finish with `generate_incident_report` rather than a free-form answer —
+    `IncidentReport` rejects a call with no supporting observations. When
+    `scenario_id` is set, the investigation is of a deliberately injected fault
+    (see `agentforge.scenarios`); omit it for an organic investigation.
+    """
+    scenario_note = (
+        f" You are investigating the deliberately injected scenario {scenario_id!r}."
+        if scenario_id
+        else ""
+    )
+    goal = (
+        f"Investigate this symptom in the OTel Demo: {symptom}\n{scenario_note}\n"
+        "Use query_metrics, search_traces/get_trace, query_logs, get_service_health, "
+        "and get_service_dependencies to gather live telemetry evidence; use "
+        "search_source_code and knowledge_retrieval for documentation/source context; "
+        "use retrieve_similar_incidents to check whether a past investigation is "
+        "relevant. Ground every claim in a real tool result — call out any gap you "
+        "could not fill rather than guessing. Finish by calling "
+        "generate_incident_report with the symptoms, affected services, your "
+        "observations (each citing the tool result it came from), alternative "
+        "explanations you considered, your confidence, and a recommended remediation."
+    )
+    return _new_task(
+        goal,
+        model_id=model_id,
+        strategy=strategy,
+        budget=budget,
+        max_replan_rounds=max_replan_rounds,
+    )
+
+
 def build_multi_source_qa_task(
     question: str,
     *,

@@ -38,3 +38,7 @@ htmlcov/
 
 # Docker
 *.pid
+
+# Pinned external OTel Demo checkout (Phase 5) — cloned by scripts/otel_demo.sh,
+# never vendored into this repo's history.
+/.otel-demo/

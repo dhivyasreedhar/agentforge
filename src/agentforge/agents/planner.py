@@ -143,6 +143,13 @@ class StructuredPlanner:
             kind: PlanStepKind = raw.get("kind", "tool_call")
             tool_name = raw.get("tool_name")
             tool_arguments = raw.get("tool_arguments")
+            if kind == "tool_call" and tool_name is None and step_id in known_tool_names:
+                # A second real, reproducible quirk observed live against
+                # llama3.2:3b (distinct from the tool_arguments-nesting one below):
+                # the model names the step_id after the tool itself and then leaves
+                # tool_name null, as if naming the step were enough. Only applied
+                # when step_id is itself a real tool name — never a guess.
+                tool_name = step_id
             if (
                 kind == "tool_call"
                 and tool_name not in known_tool_names

@@ -61,6 +61,40 @@ class Settings(BaseSettings):
     local_model_base_url: AnyUrl = AnyUrl("http://localhost:11434/v1")
     local_model_api_key: SecretStr | None = None
 
+    # OTel Demo reference application (Phase 5). Defaults match the real upstream
+    # demo's own .env at the pinned revision (see scripts/otel_demo.sh) — Jaeger's
+    # UI/query API, Prometheus's HTTP API, and OpenSearch's REST API, each only
+    # reachable once `scripts/otel_demo.sh up` has actually started the
+    # `compose.observability.yaml` overlay.
+    #
+    # otel_demo_jaeger_url deliberately points at frontend-proxy's own fixed port
+    # (8080), not Jaeger's container port (16686) — live verification found that
+    # the upstream compose.observability.yaml publishes Jaeger (and OpenSearch, and
+    # flagd) with Docker's container-port-only `ports: ["16686"]` syntax, which
+    # always maps to a random ephemeral host port on every `up`. Jaeger's query API
+    # is reachable at a *stable* address only via frontend-proxy's envoy route
+    # (`/jaeger/` -> the jaeger container, confirmed from the upstream's own
+    # envoy.tmpl.yaml), which is why `trace_query.py`'s `_API_BASE` is still
+    # `/jaeger/ui/api` even though this URL's port changed. OpenSearch and flagd
+    # have no such envoy route, so `scripts/otel_demo.sh` instead applies
+    # `scripts/otel-demo-port-pins.yml` — a small compose override file we author
+    # ourselves (never editing the pinned checkout's own compose files) — to pin
+    # their host ports back to the values below.
+    otel_demo_jaeger_url: AnyUrl = AnyUrl("http://localhost:8080")
+    otel_demo_prometheus_url: AnyUrl = AnyUrl("http://localhost:9090")
+    otel_demo_opensearch_url: AnyUrl = AnyUrl("http://localhost:9200")
+    otel_demo_flagd_ofrep_url: AnyUrl = AnyUrl("http://localhost:8016")
+    #
+    # otel_demo_flagd_config_path is the one file the fault-injection harness edits
+    # (flagd watches it; never the upstream source). otel_demo_source_path sandboxes
+    # the search_source_code tool, same pattern as source_code_search's data_dir
+    # sandbox. github_test_repo is required before the (approval-gated)
+    # github_issue_create tool registers at all — unset means that tool simply
+    # doesn't exist, never a guessable default.
+    otel_demo_flagd_config_path: Path = Path(".otel-demo/src/flagd/demo.flagd.json")
+    otel_demo_source_path: Path = Path(".otel-demo/src")
+    github_test_repo: str | None = None
+
 
 @lru_cache
 def get_settings() -> Settings:

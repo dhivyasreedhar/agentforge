@@ -1,0 +1,18 @@
+# Pins host-side ports for the two backends AgentForge's tools query directly and
+# that the upstream compose files publish with Docker's "container-port-only"
+# ports syntax (e.g. `ports: ["9200"]`), which always maps to a random ephemeral
+# host port — confirmed by actually standing up the pinned stack (see
+# docs/OTEL_DEMO.md "Real live verification"). Jaeger doesn't need a pin here: its
+# query API is reached through frontend-proxy's own fixed port 8080 instead (the
+# upstream envoy config already routes /jaeger/ -> jaeger internally).
+#
+# This file is ours, not the upstream's — applied as an extra `-f` layer by
+# scripts/otel_demo.sh, never edited into the pinned checkout's own compose files.
+services:
+  opensearch:
+    ports:
+      - "9200:9200"
+  flagd:
+    ports:
+      - "8013:8013"
+      - "8016:8016"

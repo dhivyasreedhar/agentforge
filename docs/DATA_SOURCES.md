@@ -36,12 +36,12 @@ and the glob needed a `*` prefix to match a nested path. Fixed in
 `configs/ingestion/sources.yaml` before the final run; see the progress log entry for
 what the first (wrong) run actually produced versus the corrected one.
 
-## OpenTelemetry Demo: investigation-time telemetry sources (design only)
+## OpenTelemetry Demo: investigation-time telemetry sources
 
-Status for this section only: **design only**, for the eventual investigation agent
-(Phase 4+), not yet implemented. Where a specific implementation detail hasn't actually
-been verified by standing the demo up, that is flagged explicitly rather than stated as
-fact.
+Status for this section: **verified as of Phase 5** — standing up the pinned demo
+(tag `3.1.0`) and reading its own compose/config files resolved every row this section
+previously marked "not verified." See `docs/OTEL_DEMO.md` for the full Phase 5 writeup
+(deployment commands, real resource usage, tool-to-backend mapping, golden scenarios).
 
 ## Why the OpenTelemetry Demo
 
@@ -56,13 +56,13 @@ codebase) is why it's the reference app rather than a synthetic or hand-built fi
 
 | Source | What it is | Role in AgentForge | Verified? |
 |---|---|---|---|
-| **Service source repository** | The demo's own codebase: per-service source (multiple languages across services), Dockerfiles, and the protobuf/IDL definitions of inter-service boundaries | Ingested (Phase 3) for retrieval; read directly by the source-reader tool (Phase 1) during an investigation | Repo existence and general shape — yes (well-known public project). Exact current file layout — **not yet verified**, confirmed when Phase 1 actually checks out the repo |
-| **Trace backend (Jaeger)** | Distributed traces across the demo's services, as exported by the OpenTelemetry Collector | Queried by the trace-query tool (Phase 1); historical traces ingested for retrieval (Phase 3) | Jaeger is the demo's documented default trace backend — **treated as confirmed at the design level**, but the exact query API/version used gets pinned when Phase 1 stands up the compose stack, not guessed here |
-| **Metrics backend (Prometheus)** | Service and infrastructure metrics exported by the Collector | Queried by the metric-query tool (Phase 1) | Same status as traces: documented default, exact query details pinned at Phase 1 |
-| **Log backend** | Service logs exported by the Collector | Queried by the log-query tool (Phase 1); ingested for retrieval (Phase 3) | **Not verified — intentionally left open.** The demo's exact log-storage/query backend is confirmed when the compose stack is actually stood up in Phase 1. This document does not assert a specific product here to avoid stating something about the demo's internals that hasn't been checked |
-| **Feature-flag / fault-injection service** | The demo's built-in service for toggling fault-injection flags on specific services | Source of ground-truth golden incidents for the Evaluation Harness (Phase 10) and the research plan (`RESEARCH_PLAN.md`); exposed to AgentForge only as the eval-mode-only tool described in `ARCHITECTURE.md` Section 8, never available during a normal investigation | Service's existence and general purpose — yes, it's a documented part of the demo. The exact set of fault flags it currently ships — **not enumerated here**, confirmed against the live service when Phase 1/Phase 10 need the list |
-| **README / runbook-style docs** | Whatever documentation the demo repo itself ships | Ingested (Phase 3) as general service-context material for retrieval | Existence of *some* repo docs — yes. Content/sufficiency as "runbooks" — **not verified**; if the demo's own docs turn out too thin to be useful retrieval material, that gap gets reported when Phase 3 actually ingests them, not assumed away now |
-| **OpenTelemetry semantic conventions** | The public OTel semantic-convention specification (attribute naming standards for traces/metrics/logs) | Reference material only — used to ground what a given trace/metric attribute name means when reasoning over ingested telemetry; not ingested as investigation evidence itself | Public spec, stable and versioned upstream — confirmed by definition; the specific version pinned is a Phase 3 ingestion decision |
+| **Service source repository** | The demo's own codebase: per-service source (multiple languages across services), Dockerfiles, and the protobuf/IDL definitions of inter-service boundaries | Ingested (Phase 1) for retrieval; read directly by `search_source_code` (Phase 5) during an investigation | **Verified** — pinned at tag `3.1.0`, ~30 top-level services under `src/`, confirmed via a real shallow clone this phase |
+| **Trace backend (Jaeger)** | Distributed traces across the demo's services, as exported by the OpenTelemetry Collector | Queried by `search_traces`/`get_trace`/`get_service_dependencies` (Phase 5) | **Verified** — Jaeger v2 (`quay.io/jaegertracing/jaeger:2.19.0`), `jaeger_query` extension, in-memory trace storage (`MEMORY_MAX_TRACES=25000`, non-persistent), UI/API under `base_path: /jaeger/ui`. Only started by the `compose.observability.yaml` overlay, not the base compose file |
+| **Metrics backend (Prometheus)** | Service, infrastructure, and span-derived RED metrics exported by the Collector | Queried by `query_metrics`/`get_service_health` (Phase 5) | **Verified** — Prometheus (`quay.io/prometheus/prometheus:v3.13.1`), OTLP receiver enabled (`--web.enable-otlp-receiver`), 60s scrape interval, also receives the `span_metrics` connector's RED metrics via OTLP |
+| **Log backend (OpenSearch)** | Service logs exported by the Collector | Queried by `query_logs` (Phase 5) | **Verified** — previously the one row this document left intentionally open. Confirmed from `otelcol-config-observability.yml`'s `opensearch` exporter: single-node OpenSearch, index `otel-logs`, daily-dated `otel-logs-yyyy-MM-dd` |
+| **Feature-flag / fault-injection service (flagd)** | The demo's built-in service for toggling fault-injection flags on specific services | Source of ground-truth golden incidents, built and run by `agentforge.scenarios` (Phase 5) — not a tool the investigation agent can call itself (see `ARCHITECTURE.md` Section 8); Phase 10 scores against these same scenarios | **Verified** — `flagd` (`ghcr.io/open-feature/flagd:v0.16.0`), file-provider (`src/flagd/demo.flagd.json`, hot-reloaded on write), 19 real flags enumerated this phase, 5 used in `agentforge.scenarios.definitions` (one per requested fault category) |
+| **README / runbook-style docs** | Whatever documentation the demo repo itself ships | Ingested (Phase 1) as general service-context material for retrieval | Existence of *some* repo docs — yes, confirmed in the Phase 1 ingestion run. Content/sufficiency as "runbooks" was not specifically assessed — not revisited this phase |
+| **OpenTelemetry semantic conventions** | The public OTel semantic-convention specification (attribute naming standards for traces/metrics/logs) | Reference material only — used to ground what a given trace/metric attribute name means when reasoning over ingested telemetry; not ingested as investigation evidence itself | Public spec, stable and versioned upstream — confirmed by definition |
 
 ## What is explicitly out of scope as a data source
 
@@ -76,6 +76,10 @@ codebase) is why it's the reference app rather than a synthetic or hand-built fi
   defined.
 
 ## Standing commitment
+
+This document's prior "design only"/"not verified" status for the OTel Demo section was
+resolved in Phase 5, per the commitment below — kept here, unchanged, for whatever
+Phase 10 or later still leaves open (e.g. runbook-doc sufficiency, above).
 
 Every claim in this document about the demo's internals that is marked "not verified"
 must be either confirmed or corrected — not silently assumed true — by the time the phase

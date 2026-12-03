@@ -734,3 +734,86 @@ Phase 7's Qdrant for the new, independently-schemaed `agentforge_memory` collect
 `docs/DATA_FLOW.md`, `docs/RESEARCH_PLAN.md`, `docs/adr/0001-architecture.md`,
 `docs/MODEL_PROVIDERS.md`, `docs/DATA_SOURCES.md`, `README.md`, `AGENTS.md` all updated
 for the renumbering this phase's mapping depended on (see the Phase 4 entry above).
+
+## 2026-12-03 — Phase 5: OTel Demo reference application (expanded to include fault injection)
+
+**Scope note**: the user's request for this expanded Phase 5's original one-paragraph
+scope to also build the fault-injection harness and golden scenarios — work the
+original plan reserved for Phase 10 — per an explicit choice ("Expand Phase 5 now")
+when the overlap was raised. Phase 10 is narrowed to scoring/regression-tracking on
+top of these same scenarios; see `docs/ROADMAP.md`.
+
+Stood up the real, pinned OTel Demo (tag `3.1.0`) via `scripts/otel_demo.sh up` and
+ran everything against it for real — no simulated backend responses anywhere in this
+phase's verification. Full detail, including every real bug and the honest
+end-to-end investigation results, is in `docs/OTEL_DEMO.md`; summarized here:
+
+- All 6 live contract tests pass (`tests/integration/test_otel_demo_live.py`) against
+  Jaeger, Prometheus, OpenSearch, and flagd.
+- All 5 golden scenarios' fault injection and restoration confirmed working against
+  real flagd — 27 real runs logged in `data/incidents/experiments.jsonl` this session,
+  nothing cherry-picked.
+- 3 real end-to-end investigations completed via real local Ollama (`llama3.2:3b`):
+  `failed-requests-cart-failure` (twice), `configuration-error-product-catalog-failure`
+  (once) — real tool calls, real evidence, correct root-cause *category* each time,
+  never the exact mechanism (nothing in the evidence reveals the injected flag by
+  name).
+
+**Eight real bugs found and fixed via live testing** (none of these were guessable
+from reading the upstream repo alone — each needed the real running stack):
+1. Jaeger/OpenSearch/flagd publish on random ephemeral host ports (the upstream
+   compose files' `ports: ["9200"]`-style single-value syntax), not the fixed ports
+   originally assumed. Fixed: Jaeger now reached via frontend-proxy's fixed port 8080;
+   OpenSearch/flagd pinned via a new `scripts/otel-demo-port-pins.yml` override file.
+2. `get_service_dependencies` sent Jaeger's `/dependencies` endpoint the wrong query
+   parameters (a duration string, matching `/traces`'s convention) — the real endpoint
+   needs `endTs` + `lookback` in milliseconds and 400s on the string form.
+3. The `span_metrics` connector's real metric names are `traces_span_metrics_*`
+   (prefixed), not the bare `calls_total`/`duration_milliseconds` "documented
+   defaults" originally assumed — that assumption was simply wrong.
+4. A second real `StructuredPlanner` quirk against `llama3.2:3b` (distinct from the
+   nested-`tool_arguments` one found in Phase 4): naming a step after its own tool and
+   leaving `tool_name` null. Fixed with a tested fallback in `agents/planner.py`.
+5. `FaultInjector`'s OFREP confirmation had a race condition — checked exactly once,
+   immediately after the file write, before flagd's real (fast but non-instant)
+   hot-reload completed, producing false-negative `restoration_status: "failed"`
+   results on fault runs that had, in fact, fully restored. Fixed with a short bounded
+   poll comparing OFREP's own `variant` string.
+6. `FaultInjector.activate()` never rolled back its own file write if confirmation
+   failed, and `run_scenario`'s `finally`-guaranteed restore never ran either (it only
+   guards `activate()`'s return, not a raise from inside it) — live-observed leaving
+   three flags stuck in their fault variant after a batch of failed runs. Fixed by
+   making `activate()` atomic: roll back and raise on a failed confirmation.
+7. `GoldenScenario.flag_variant` was referenced only in a module docstring, never
+   actually added to the model — every scenario silently activated with a hardcoded
+   `"on"`, which is invalid for `imageSlowLoad` (real variants: `"10sec"`/`"5sec"`/
+   `"off"`, no `"on"` at all). Fixed by adding the field and setting it correctly.
+8. `productCatalogFailure`'s targeting rule only takes its fault branch when the
+   evaluation context supplies a matching `product_id` — confirming with an empty
+   context (as every other flag correctly uses) meant this one flag's activation
+   could never be confirmed. Fixed by passing the matching context for this flag only.
+
+**A real, honest limitation, not glossed over**: `llama3.2:3b`'s own planning
+reliability, not the harness, is the dominant source of incomplete runs this
+session — roughly 2-in-6 to 2-in-10 planning attempts succeeded depending on
+scenario, and even completed investigations consistently skipped the mandated
+`generate_incident_report` tool call in favor of writing free text, so that tool's
+anti-fabrication validator was never actually exercised by a real model call this
+session (only by its unit tests). The harness itself — fault injection, cleanup, real
+tool calls — held up correctly every time the model's own plan was valid enough to
+run.
+
+**Also fixed along the way**: a disk-full/wedged-Docker-daemon environment crisis
+(user-authorized `docker system prune -af`, reclaiming 49.2GB) that blocked the start
+of this verification; a wrong `--model-id local/llama3.2:3b` CLI example (the real
+registry key has no `local/` prefix) in both `docs/OTEL_DEMO.md` and `README.md`.
+
+**Infra introduced**: the OTel Demo's own docker-compose stack (pinned, unforked,
+`.otel-demo/` gitignored) plus one small compose override file we author ourselves
+(`scripts/otel-demo-port-pins.yml`) for the two services whose host ports the upstream
+files leave ephemeral.
+
+**Docs**: `docs/OTEL_DEMO.md` (new), `docs/DATA_SOURCES.md`, `docs/ROADMAP.md`,
+`docs/ARCHITECTURE.md`, `README.md` all updated with real, live-verified facts in
+place of the "design only"/"not yet verified" language they carried before this
+phase.

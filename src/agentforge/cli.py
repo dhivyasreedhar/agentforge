@@ -16,6 +16,7 @@ import argparse
 import asyncio
 import json
 import resource
+import subprocess
 import sys
 import time
 from datetime import UTC, datetime
@@ -30,6 +31,7 @@ from agentforge.agents import sdk as agent_sdk
 from agentforge.agents.workflows import (
     build_docs_investigation_task,
     build_github_issue_investigation_task,
+    build_incident_investigation_task,
     build_multi_source_qa_task,
 )
 from agentforge.core.config import Settings, get_settings
@@ -47,6 +49,7 @@ from agentforge.core.models import (
     Budget,
     CompletionMessage,
     CompletionRequest,
+    GoldenScenario,
     MemoryKind,
     MemoryQuery,
     ModelToolSpec,
@@ -73,6 +76,9 @@ from agentforge.ingestion.manifest import IngestionManifest
 from agentforge.ingestion.pipeline import IngestionPipeline
 from agentforge.ingestion.report import IngestionReport
 from agentforge.integrations.github_common import build_github_client
+from agentforge.integrations.otel_demo.log_query import build_query_logs_tool
+from agentforge.integrations.otel_demo.metric_query import build_query_metrics_tool
+from agentforge.integrations.otel_demo.trace_query import build_search_traces_tool
 from agentforge.integrations.registry_setup import build_default_registry
 from agentforge.memory.factory import build_memory_manager
 from agentforge.models.capability_registry import ModelCapabilityRegistry
@@ -90,6 +96,9 @@ from agentforge.models.providers.local_openai_compatible import (
 from agentforge.models.providers.openai import OpenAIProvider, build_openai_client
 from agentforge.retrieval.evaluation import EvalQuery, build_eval_report, load_eval_queries
 from agentforge.retrieval.factory import build_retrieval_stack
+from agentforge.scenarios.definitions import SCENARIOS_BY_ID
+from agentforge.scenarios.fault_injector import FaultInjector
+from agentforge.scenarios.runner import run_scenario
 from agentforge.tools.executor import ToolExecutor
 
 DEFAULT_INGESTION_CONFIG = Path("configs/ingestion/sources.yaml")
@@ -551,6 +560,15 @@ def _cmd_agent_run_workflow(args: argparse.Namespace) -> int:
             budget=budget,
             max_replan_rounds=args.max_replan_rounds,
         )
+    elif args.workflow == "incident":
+        task = build_incident_investigation_task(
+            args.symptom,
+            model_id=args.model_id,
+            scenario_id=args.scenario_id,
+            strategy=args.strategy,
+            budget=budget,
+            max_replan_rounds=args.max_replan_rounds,
+        )
     else:
         task = build_multi_source_qa_task(
             args.question,
@@ -559,7 +577,8 @@ def _cmd_agent_run_workflow(args: argparse.Namespace) -> int:
             budget=budget,
             max_replan_rounds=args.max_replan_rounds,
         )
-    result = asyncio.run(agent_sdk.run_agent_task(task))
+    scenario_id = getattr(args, "scenario_id", None)
+    result = asyncio.run(agent_sdk.run_agent_task(task, scenario_id=scenario_id))
     print(json.dumps(result.model_dump(mode="json"), indent=2))
     return 0 if result.status == "done" else 1
 
@@ -791,6 +810,98 @@ def _cmd_memory_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _otel_demo_script() -> Path:
+    return Path(__file__).resolve().parents[2] / "scripts" / "otel_demo.sh"
+
+
+def _cmd_otel_demo(args: argparse.Namespace) -> int:
+    result = subprocess.run(["bash", str(_otel_demo_script()), args.otel_demo_command], check=False)
+    return result.returncode
+
+
+def _cmd_scenarios_list(args: argparse.Namespace) -> int:
+    print(json.dumps([s.model_dump(mode="json") for s in SCENARIOS_BY_ID.values()], indent=2))
+    return 0
+
+
+async def _run_scenarios_run(args: argparse.Namespace) -> dict[str, object]:
+    settings = get_settings()
+    scenario = SCENARIOS_BY_ID[args.scenario_id]
+    jaeger = httpx.AsyncClient(base_url=str(settings.otel_demo_jaeger_url), timeout=15.0)
+    prometheus = httpx.AsyncClient(base_url=str(settings.otel_demo_prometheus_url), timeout=15.0)
+    opensearch = httpx.AsyncClient(base_url=str(settings.otel_demo_opensearch_url), timeout=15.0)
+    ofrep = httpx.AsyncClient(base_url=str(settings.otel_demo_flagd_ofrep_url), timeout=15.0)
+    _, metrics_handler = build_query_metrics_tool(prometheus)
+    _, traces_handler = build_search_traces_tool(jaeger)
+    _, logs_handler = build_query_logs_tool(opensearch)
+    injector = FaultInjector(
+        flagd_config_path=settings.otel_demo_flagd_config_path, ofrep_client=ofrep
+    )
+
+    async def snapshot(_scenario: GoldenScenario) -> dict[str, object]:
+        service = scenario.expected_service
+        metrics = await metrics_handler(
+            {"promql": f'sum(rate(calls_total{{service_name="{service}"}}[5m]))'}
+        )
+        traces = await traces_handler({"service": service, "limit": 5})
+        logs = await logs_handler({"service": service, "max_results": 5})
+        return {"metrics": metrics, "traces": traces, "logs": logs}
+
+    async def investigate(_scenario: GoldenScenario) -> dict[str, object]:
+        task = build_incident_investigation_task(
+            scenario.symptom, model_id=args.model_id, scenario_id=scenario.scenario_id
+        )
+        result = await agent_sdk.run_agent_task(task, scenario_id=scenario.scenario_id)
+        return result.model_dump(mode="json")
+
+    try:
+        record, investigation = await run_scenario(
+            scenario,
+            injector=injector,
+            snapshot_fn=snapshot,
+            investigate_fn=investigate,
+            experiment_log_path=settings.data_dir / "incidents" / "experiments.jsonl",
+        )
+    finally:
+        for client in (jaeger, prometheus, opensearch, ofrep):
+            await client.aclose()
+    return {"record": record.model_dump(mode="json"), "investigation": investigation}
+
+
+def _cmd_scenarios_run(args: argparse.Namespace) -> int:
+    configure_logging(get_settings())
+    if args.scenario_id not in SCENARIOS_BY_ID:
+        print(json.dumps({"error": f"unknown scenario_id {args.scenario_id!r}"}, indent=2))
+        return 1
+    result = asyncio.run(_run_scenarios_run(args))
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+async def _run_scenarios_restore(args: argparse.Namespace) -> dict[str, object]:
+    settings = get_settings()
+    scenario = SCENARIOS_BY_ID[args.scenario_id]
+    ofrep = httpx.AsyncClient(base_url=str(settings.otel_demo_flagd_ofrep_url), timeout=15.0)
+    injector = FaultInjector(
+        flagd_config_path=settings.otel_demo_flagd_config_path, ofrep_client=ofrep
+    )
+    try:
+        record = await injector.restore(scenario)
+    finally:
+        await ofrep.aclose()
+    return record.model_dump(mode="json")
+
+
+def _cmd_scenarios_restore(args: argparse.Namespace) -> int:
+    configure_logging(get_settings())
+    if args.scenario_id not in SCENARIOS_BY_ID:
+        print(json.dumps({"error": f"unknown scenario_id {args.scenario_id!r}"}, indent=2))
+        return 1
+    result = asyncio.run(_run_scenarios_restore(args))
+    print(json.dumps(result, indent=2))
+    return 0 if result["restoration_status"] == "restored" else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agentforge", description="AgentForge CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -992,7 +1103,8 @@ def build_parser() -> argparse.ArgumentParser:
         "run-workflow", help="run one of the three reference workflows"
     )
     agent_workflow_parser.add_argument(
-        "workflow", choices=("docs-investigation", "github-issue", "multi-source-qa")
+        "workflow",
+        choices=("docs-investigation", "github-issue", "multi-source-qa", "incident"),
     )
     agent_workflow_parser.add_argument(
         "--question", default=None, help="docs-investigation / multi-source-qa"
@@ -1001,6 +1113,13 @@ def build_parser() -> argparse.ArgumentParser:
     agent_workflow_parser.add_argument("--repo", default=None, help="github-issue: repo name")
     agent_workflow_parser.add_argument(
         "--issue-number", dest="issue_number", type=int, default=None, help="github-issue"
+    )
+    agent_workflow_parser.add_argument("--symptom", default=None, help="incident")
+    agent_workflow_parser.add_argument(
+        "--scenario-id",
+        dest="scenario_id",
+        default=None,
+        help="incident: set when investigating a deliberately injected scenarios.* fault",
     )
     agent_workflow_parser.add_argument("--model-id", dest="model_id", required=True)
     _add_agent_task_args(agent_workflow_parser)
@@ -1107,6 +1226,34 @@ def build_parser() -> argparse.ArgumentParser:
     memory_stats_parser.add_argument("--tenant-id", dest="tenant_id", default=None)
     memory_stats_parser.set_defaults(func=_cmd_memory_stats)
 
+    otel_demo_parser = subparsers.add_parser(
+        "otel-demo", help="stand up / tear down the pinned OTel Demo (Phase 5)"
+    )
+    otel_demo_parser.add_argument("otel_demo_command", choices=("up", "down", "status"))
+    otel_demo_parser.set_defaults(func=_cmd_otel_demo)
+
+    scenarios_parser = subparsers.add_parser(
+        "scenarios", help="fault-injection golden scenarios against the OTel Demo (Phase 5)"
+    )
+    scenarios_subparsers = scenarios_parser.add_subparsers(dest="scenarios_command", required=True)
+
+    scenarios_subparsers.add_parser("list", help="list the golden scenarios").set_defaults(
+        func=_cmd_scenarios_list
+    )
+
+    scenarios_run_parser = scenarios_subparsers.add_parser(
+        "run", help="inject -> investigate -> restore -> record, end to end"
+    )
+    scenarios_run_parser.add_argument("scenario_id")
+    scenarios_run_parser.add_argument("--model-id", dest="model_id", required=True)
+    scenarios_run_parser.set_defaults(func=_cmd_scenarios_run)
+
+    scenarios_restore_parser = scenarios_subparsers.add_parser(
+        "restore", help="manual escape hatch: restore a scenario's flag to its default"
+    )
+    scenarios_restore_parser.add_argument("scenario_id")
+    scenarios_restore_parser.set_defaults(func=_cmd_scenarios_restore)
+
     return parser
 
 
@@ -1134,6 +1281,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("run-workflow github-issue requires --owner, --repo, and --issue-number")
         if args.workflow in ("docs-investigation", "multi-source-qa") and args.question is None:
             parser.error(f"run-workflow {args.workflow} requires --question")
+        if args.workflow == "incident" and args.symptom is None:
+            parser.error("run-workflow incident requires --symptom")
     return int(args.func(args))
 
 

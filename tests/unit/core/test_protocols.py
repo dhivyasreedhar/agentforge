@@ -395,9 +395,11 @@ def test_evaluation_metric_protocol_conformance() -> None:
     assert isinstance(metric, EvaluationMetric)
     scenario = GoldenScenario(
         scenario_id="s1",
+        category="failed_requests",
         injected_fault="cartServiceFailure",
         expected_service="cartservice",
         expected_root_cause="downstream timeout",
+        symptom="users report the cart is failing to update",
     )
     budget = Budget(total_tokens=1000, total_usd=Decimal("1.00"), total_seconds=60.0, max_steps=10)
     result = ExecutionResult(

@@ -129,6 +129,22 @@ class MemoryWriteRejectedError(AgentForgeError):
     """
 
 
+class IncidentReportRejectedError(AgentForgeError):
+    """A `generate_incident_report` call was rejected because it carried no
+    `observations` or no `affected_services` — the anti-fabrication boundary for
+    incident reports: a root-cause narrative with zero supporting evidence is never
+    silently accepted (see `agentforge.integrations.otel_demo.incident_report`).
+    """
+
+
+class FaultInjectionError(AgentForgeError):
+    """`FaultInjector.activate` wrote a flag variant but flagd never reported that
+    variant live within its confirmation timeout — the fault cannot be assumed
+    active, so the investigation it would otherwise gate must not proceed (see
+    `agentforge.scenarios.fault_injector`).
+    """
+
+
 class ConfigurationError(AgentForgeError):
     """Application configuration is missing or invalid."""
 

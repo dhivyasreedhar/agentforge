@@ -1,4 +1,4 @@
-.PHONY: install lint format typecheck test check run cli compose-up compose-down precommit-install
+.PHONY: install lint format typecheck test check run cli compose-up compose-down precommit-install otel-demo-up otel-demo-down otel-demo-status
 
 install:
 	uv sync
@@ -34,3 +34,12 @@ compose-up:
 
 compose-down:
 	docker compose --profile infra down
+
+otel-demo-up:
+	./scripts/otel_demo.sh up
+
+otel-demo-down:
+	./scripts/otel_demo.sh down
+
+otel-demo-status:
+	./scripts/otel_demo.sh status
