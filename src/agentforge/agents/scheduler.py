@@ -68,3 +68,17 @@ def ready_steps(plan: ExecutionPlan, completed_step_ids: set[str]) -> list[str]:
         and depends_on.get(step_id, set()) <= completed_step_ids
     ]
     return sorted(ready)
+
+
+def sink_step_ids(plan: ExecutionPlan) -> set[str]:
+    """Step ids nothing else depends on — a plan's terminal step(s), per the
+    planner's own system prompt always exactly one final step that produces the
+    answer to the goal (a synthesis `model_call`, or a `tool_call` naming a
+    report-generation tool the goal specifically asked for). Used so early
+    stopping can still run this step instead of skipping it outright — stopping
+    evidence-gathering early is not the same as abandoning the plan's actual
+    deliverable.
+    """
+
+    depended_on = {dep.depends_on_step_id for dep in plan.dependencies}
+    return {step.step_id for step in plan.steps} - depended_on

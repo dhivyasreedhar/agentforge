@@ -5,7 +5,12 @@ Status: adaptive budget-aware execution's implementation is done (see
 implementation existed, specifically so the real empirical comparison, once run,
 executes a plan laid down in advance rather than retrofitting a story onto whatever
 numbers come out. No number in this document is a result — every number-shaped thing
-here is a placeholder for "to be measured," explicitly marked as such.
+here is a placeholder for "to be measured," explicitly marked as such. A small,
+explicitly preliminary real run (2 of the 5 policies below, 1 repetition per
+scenario) has since happened — see `docs/RESEARCH_RESULTS.md` — but the full
+planned sweep (all 5 policies × repetitions × ablations, `scripts/
+run_research_experiments.py --execute`) has not; honesty commitment 4 below still
+applies in full to the preliminary numbers.
 
 ## Problem statement
 
@@ -102,8 +107,10 @@ the held-out test split, per the honesty commitments below.
 These are binding on how adaptive budget-aware execution (and the evaluation harness
 in general) gets reported:
 
-1. **No benchmark numbers exist until the real empirical comparison actually runs.** Nothing in this repository
-   states a specific accuracy/cost/latency figure for AgentForge before that run happens.
+1. **No benchmark numbers are stated before the run that produced them.** The only
+   numbers in this repository are either explicitly marked preliminary (a small,
+   limited-scope real run — see `docs/RESEARCH_RESULTS.md`) or traced to the full
+   planned sweep once it runs; nothing is typed in ahead of a real run.
 2. **Every reported number traces to a logged run.** A number in a results writeup must be
    reconstructable from `run_events`/evaluation records in Postgres — never typed in from
    memory or estimation.

@@ -302,6 +302,24 @@ async def test_output_schema_violation_fails_without_retrying() -> None:
 
 
 @pytest.mark.asyncio
+async def test_output_containing_a_nul_byte_is_sanitized_before_being_stored() -> None:
+    registry = ToolRegistry()
+
+    async def handler(arguments: dict[str, Any]) -> dict[str, Any]:
+        return {"log_line": "boot sequence\x00corrupted", "nested": {"lines": ["a\x00b", "c"]}}
+
+    registry.register(_definition("raw_log_query"), handler)
+    executor = ToolExecutor(registry)
+
+    result = await executor.execute(_invocation("raw_log_query", {}))
+
+    assert result.ok is True
+    assert "\x00" not in result.output["log_line"]
+    assert result.output["log_line"] == "boot sequencecorrupted"
+    assert result.output["nested"]["lines"] == ["ab", "c"]
+
+
+@pytest.mark.asyncio
 async def test_ref_can_index_into_a_list_valued_output_field() -> None:
     registry = ToolRegistry()
 

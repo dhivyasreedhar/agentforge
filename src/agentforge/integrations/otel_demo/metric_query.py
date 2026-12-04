@@ -43,7 +43,10 @@ def build_query_metrics_tool(client: httpx.AsyncClient) -> tuple[ToolDefinition,
         name="query_metrics",
         description=(
             "Run a read-only PromQL query against the real Prometheus instance "
-            "(instant query by default; set start+end for a range query)."
+            "(instant query by default; set start+end for a range query). start/end "
+            "must be an RFC3339 timestamp (e.g. '2024-01-01T00:00:00Z') or a Unix "
+            "timestamp in seconds (e.g. '1704067200') — never a relative string like "
+            "'now' or 'now-1h', which this API does not accept."
         ),
         permission=ToolPermission(
             level="read_only", network_access="allow_list", allowed_hosts=[host] if host else []

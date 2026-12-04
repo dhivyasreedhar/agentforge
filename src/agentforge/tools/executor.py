@@ -206,6 +206,7 @@ class ToolExecutor:
                 )
 
             latency = time.monotonic() - start
+            output = _strip_nul_bytes(output)
             if definition.output_schema is not None:
                 try:
                     jsonschema.validate(instance=output, schema=definition.output_schema)
@@ -375,6 +376,24 @@ class ToolExecutor:
             for item in value:
                 ids |= self._referenced_invocation_ids(item)
         return ids
+
+
+def _strip_nul_bytes(value: Any) -> Any:
+    """Postgres's `jsonb`/`text` columns cannot store a literal NUL byte
+    (`UntranslatableCharacterError: \\u0000 cannot be converted to text`), and
+    real external content a tool hands back (e.g. a raw log line from
+    OpenSearch) can genuinely contain one. Stripped here, at the single place
+    every tool's output enters the system, rather than patched only at the
+    checkpoint-persistence boundary — the same output also flows into
+    `EvidenceReference.content` and anywhere else state gets serialized.
+    """
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {key: _strip_nul_bytes(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_strip_nul_bytes(item) for item in value]
+    return value
 
 
 def _parse_ref(ref: str) -> tuple[str, list[str]]:

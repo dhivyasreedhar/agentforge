@@ -467,15 +467,27 @@ async def test_budget_controller_merges_retrieval_depth_into_tool_arguments() ->
     assert invocation.arguments["use_multi_hop"] is False
 
 
-async def test_budget_controller_should_stop_skips_remaining_steps_and_emits_early_stop() -> None:
+async def test_budget_controller_should_stop_still_runs_a_ready_sink_step() -> None:
+    """Early stop must not skip the plan's terminal step if it's actually ready to
+    run — skipping it meant "done" sometimes meant no final answer (e.g. no
+    `IncidentReport`) was ever produced. Here "b" is the sink (ready once "a" is
+    done) and must still run; "c" is ready too but is *not* a sink ("d" depends on
+    it) and must stay skipped, same as "d", which isn't even ready yet.
+    """
     plan = ExecutionPlan(
         plan_id="p1",
         goal="investigate",
         steps=[
             PlanStep(step_id="a", description="a", kind="tool_call", tool_name="t"),
             PlanStep(step_id="b", description="b", kind="tool_call", tool_name="t"),
+            PlanStep(step_id="c", description="c", kind="tool_call", tool_name="t"),
+            PlanStep(step_id="d", description="d", kind="tool_call", tool_name="t"),
         ],
-        dependencies=[StepDependency(step_id="b", depends_on_step_id="a")],
+        dependencies=[
+            StepDependency(step_id="b", depends_on_step_id="a"),
+            StepDependency(step_id="c", depends_on_step_id="a"),
+            StepDependency(step_id="d", depends_on_step_id="c"),
+        ],
     )
     task = _task()
     state = _state(task, plan)
@@ -496,9 +508,9 @@ async def test_budget_controller_should_stop_skips_remaining_steps_and_emits_ear
     )
 
     final_state = await PlanAndExecuteStrategy().run(task, state, deps)
+    steps_by_id = {s.step_id: s.status for s in final_state.plan.steps}
 
     assert final_state.status == "done"
-    assert final_state.plan.steps[0].status == "done"
-    assert final_state.plan.steps[1].status == "skipped"
-    assert [inv.invocation_id for inv in executor.calls] == ["a"]
+    assert steps_by_id == {"a": "done", "b": "done", "c": "skipped", "d": "skipped"}
+    assert [inv.invocation_id for inv in executor.calls] == ["a", "b"]
     assert any(event.event_type == "early_stop" for event in events)

@@ -26,8 +26,52 @@ from agentforge.core.models import (
     PlanStepKind,
     StepDependency,
     StructuredOutputSpec,
+    ToolDefinition,
 )
 from agentforge.core.protocols import ModelProvider, ToolCatalog
+
+
+def _schema_type_hint(property_schema: dict[str, Any]) -> str:
+    if "type" in property_schema:
+        return str(property_schema["type"])
+    for option in property_schema.get("anyOf", []):
+        if option.get("type") != "null":
+            return str(option.get("type", "any"))
+    return "any"
+
+
+def _tool_signature(definition: ToolDefinition) -> str:
+    """Renders a tool's real parameter names/types from its `input_schema` — the
+    planner prompt used to show only a tool's name and description, leaving the
+    model to guess argument names from prose alone. A real, reproducible failure
+    (the model calling `query_metrics`/`search_source_code` with a plausible-
+    sounding but wrong key, e.g. `query` instead of `promql`/`pattern`) traced
+    back to exactly this gap; this is the fix, not a workaround for that one case.
+    """
+    properties = definition.input_schema.get("properties", {})
+    required = set(definition.input_schema.get("required", []))
+    if not properties:
+        return ""
+    parts = [
+        f"{name}{'' if name in required else '?'}: {_schema_type_hint(spec)}"
+        for name, spec in properties.items()
+    ]
+    return "(" + ", ".join(parts) + ")"
+
+
+def _failure_reason(step: PlanStep, step_results: dict[str, dict[str, Any]]) -> str:
+    """The real reason a failed step failed, when recorded (see `plan_and_execute
+    ._run_step`) — so a replan is told *why* a step failed, not just *that* it did.
+    Without this, the replanner was blind to its own prior mistake and reliably
+    regenerated a similar one.
+    """
+    if step.status != "failed":
+        return ""
+    result = step_results.get(step.step_id)
+    if not isinstance(result, dict) or "error" not in result:
+        return ""
+    return f" — failed: {result['error']}"
+
 
 _PLAN_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -55,14 +99,19 @@ _SYSTEM_PROMPT = (
     "You are a planning assistant for an autonomous investigation agent. Given a "
     "goal, the tools actually available, and any evidence already gathered, produce "
     "a JSON plan: a short list of concrete steps. Each step is either a `tool_call` "
-    "(must name one of the exact tools listed — never invent a tool name) or a "
-    "`model_call` (a reasoning/summarization step with no tool — it may still set "
-    "`tool_arguments` as input context for its own reasoning). Use `depends_on` to "
-    "list the step_ids a step genuinely needs to run first; independent steps should "
-    "have no dependency between them so they can run concurrently. Keep `description` "
-    "concise — one sentence of what the step does, not your reasoning about it. Always "
-    "end the plan with exactly one final `model_call` step, depending on every step "
-    "whose output it needs, that synthesizes the overall answer to the goal."
+    "(must name one of the exact tools listed, using its exact parameter names — "
+    "never invent a tool name or a parameter name) or a `model_call` (a reasoning/"
+    "summarization step with no tool — it may still set `tool_arguments` as input "
+    "context for its own reasoning). Use `depends_on` to list the step_ids a step "
+    "genuinely needs to run first; independent steps should have no dependency "
+    "between them so they can run concurrently. Keep `description` concise — one "
+    "sentence of what the step does, not your reasoning about it. Always end the "
+    "plan with exactly one final step, depending on every step whose output it "
+    "needs, that produces the answer to the goal — if the goal explicitly tells "
+    "you to finish by calling a specific tool (e.g. a report-generation tool), that "
+    "final step must be a `tool_call` naming exactly that tool, not a `model_call`; "
+    "only use a `model_call` for the final step when the goal just asks for a "
+    "synthesized free-text answer."
 )
 
 
@@ -76,9 +125,18 @@ class StructuredPlanner:
         return await self._produce(goal=goal, evidence=evidence, existing_plan=None)
 
     async def replan(
-        self, plan: ExecutionPlan, new_evidence: list[EvidenceReference]
+        self,
+        plan: ExecutionPlan,
+        new_evidence: list[EvidenceReference],
+        *,
+        step_results: dict[str, dict[str, Any]] | None = None,
     ) -> ExecutionPlan:
-        revised = await self._produce(goal=plan.goal, evidence=new_evidence, existing_plan=plan)
+        revised = await self._produce(
+            goal=plan.goal,
+            evidence=new_evidence,
+            existing_plan=plan,
+            step_results=step_results or {},
+        )
         return revised.model_copy(update={"version": plan.version + 1})
 
     async def _produce(
@@ -87,11 +145,13 @@ class StructuredPlanner:
         goal: str,
         evidence: list[EvidenceReference],
         existing_plan: ExecutionPlan | None,
+        step_results: dict[str, dict[str, Any]] | None = None,
     ) -> ExecutionPlan:
         definitions = self._tool_catalog.list_definitions()
         known_tool_names = {definition.name for definition in definitions}
         tools_block = (
-            "\n".join(f"- {d.name}: {d.description}" for d in definitions) or "(no tools available)"
+            "\n".join(f"- {d.name}{_tool_signature(d)}: {d.description}" for d in definitions)
+            or "(no tools available)"
         )
         evidence_block = (
             "\n".join(f"- [{e.source_step_id}] {e.content[:300]}" for e in evidence)
@@ -103,8 +163,10 @@ class StructuredPlanner:
             f"Evidence so far:\n{evidence_block}",
         ]
         if existing_plan is not None:
+            results = step_results or {}
             prior_steps = "\n".join(
-                f"- {s.step_id} ({s.status}): {s.description}" for s in existing_plan.steps
+                f"- {s.step_id} ({s.status}): {s.description}{_failure_reason(s, results)}"
+                for s in existing_plan.steps
             )
             user_parts.append(
                 f"This is a revision of an existing plan whose steps were:\n{prior_steps}\n"

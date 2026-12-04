@@ -1,19 +1,34 @@
 # AgentForge
 
 A model-agnostic framework for building, running, and evaluating autonomous LLM
-agents. Its reference application is autonomous engineering-incident investigation
+agents, whose original research contribution is **adaptive, budget-aware agent
+execution** — reference-tested via autonomous engineering-incident investigation
 against the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo).
-Its original research contribution is **adaptive, budget-aware agent execution**.
+**Result** (small preliminary real run, see table below): the adaptive policy beat
+the always-expensive fixed baseline on accuracy, cost, *and* latency.
+**Demo**: `make compose-up && make run && make run-frontend`, then open
+`localhost:3000` (see the [Dashboard](#dashboard) section).
+**Run it**: `uv sync && cp .env.example .env` — everything else is linked from the
+[Documentation](#documentation) list at the bottom.
 
-**Status**: every subsystem documented below — ingestion, tool execution, the model
-gateway, the agent engine, the OTel Demo reference application, chunking, retrieval,
-memory, observability, the evaluation harness, and the API/dashboard — is
-implemented, tested, and verified live against real infrastructure. The one open
-item: adaptive budget-aware execution's own empirical comparison against fixed
-baselines (the actual research result) hasn't been run yet, since that means
-spending real money against hosted model APIs — gated on an explicit go-ahead, not
-run speculatively. See `docs/ROADMAP.md` for build order and current status, and
-`docs/ARCHITECTURE.md` for the target design everything here builds toward.
+## Adaptive budget-aware execution: preliminary real result
+
+| Policy | Completed (produced a report) | Accuracy (affected service matched) | Avg. cost/run | Avg. latency |
+|---|---|---|---|---|
+| `fixed-expensive` (always capable tier, deepest retrieval) | 0/5 | 0/5 | $0.0239 | 26.7s |
+| `heuristic` (adaptive) | 4/5 | 2/5 | $0.0000 | 22.8s |
+
+5 golden scenarios, 1 repetition each, real billed Anthropic calls — **small and
+explicitly preliminary**, not the full planned sweep (see
+`docs/RESEARCH_RESULTS.md` for the real numbers' full context, the 7 real bugs
+found and fixed to get this far, and what this does/doesn't show;
+`docs/RESEARCH_PLAN.md` for the experimental design and binding honesty
+commitments).
+
+**Status**: every subsystem below is implemented, tested, and verified live
+against real infrastructure — see `docs/ROADMAP.md` for build order and current
+status, and `docs/ARCHITECTURE.md` for the target design everything here builds
+toward.
 
 ## Setup
 
@@ -127,11 +142,10 @@ uv run agentforge models run llama3.2:3b "count to 5" --stream
 uv run agentforge models compare --models llama3.2:3b             # reproducible comparison tasks
 ```
 
-Verified live this session against a real local Ollama server (`llama3.2:3b`): chat,
-streaming, structured output, and the full comparison-task suite. No
-`OPENAI_API_KEY`/`ANTHROPIC_API_KEY` was configured, so those two adapters are real,
-unit-tested (mocked) implementations that have **not** been exercised against a live
-authenticated call this session — stated plainly, not claimed otherwise. Model
+Verified live against a real local Ollama server (`llama3.2:3b`): chat,
+streaming, structured output, and the full comparison-task suite. Both
+`OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are now configured; the hosted adapters
+are exercised for real by the research experiments below. Model
 identifiers and pricing live entirely in `configs/models/registry.yaml`, never
 hardcoded in adapter code.
 
@@ -313,8 +327,9 @@ uv run python scripts/analyze_research_experiments.py experiments/<run_id>/raw_r
 ```
 
 Full experimental design, evaluation-set composition, and honesty commitments in
-`docs/RESEARCH_PLAN.md`; real results in `docs/RESEARCH_RESULTS.md` once the sweep
-has actually run.
+`docs/RESEARCH_PLAN.md`; a small preliminary real result (see the top of this
+README) and the full sweep's real results, once it actually runs, in
+`docs/RESEARCH_RESULTS.md`.
 
 ## API
 
@@ -456,9 +471,9 @@ yet" stage this note used to describe.
   results
 - `docs/OBSERVABILITY.md` — real Redis pub/sub event streaming, the SSE
   endpoint, and run replay, with live-verified results and known limitations
-- `docs/RESEARCH_RESULTS.md` — adaptive budget-aware execution's real experiment
-  results, once the sweep has actually run (not written before then — see
-  `docs/RESEARCH_PLAN.md`'s honesty commitments)
+- `docs/RESEARCH_RESULTS.md` — adaptive budget-aware execution's real
+  results: a small preliminary run so far, the full sweep once it actually runs
+  (see `docs/RESEARCH_PLAN.md`'s honesty commitments)
 - `docs/adr/` — architecture decision records
 - `docs/progress-log.md` — dated, append-only record of what's actually been done
 

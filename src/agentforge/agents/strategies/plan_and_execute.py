@@ -37,7 +37,7 @@ from agentforge.agents.events import build_event, emit
 from agentforge.agents.grounding import resolve_arguments
 from agentforge.agents.planner import StructuredPlanner
 from agentforge.agents.runtime import AgentDependencies
-from agentforge.agents.scheduler import topological_levels
+from agentforge.agents.scheduler import ready_steps, sink_step_ids, topological_levels
 from agentforge.core.models import (
     AgentState,
     AgentTask,
@@ -116,7 +116,7 @@ class PlanAndExecuteStrategy:
             )
             return state
 
-        revised = await planner.replan(state.plan, state.evidence)
+        revised = await planner.replan(state.plan, state.evidence, step_results=state.step_results)
         state = state.model_copy(
             update={
                 "plan": revised,
@@ -161,6 +161,12 @@ class PlanAndExecuteStrategy:
             )
             state = self._merge_level(state, outcomes)
             await deps.checkpoint_store.save_state(state)
+            # Each step's own resolution (`step_succeeded`/`step_failed`/
+            # `step_awaiting_approval`) was previously built but never emitted here
+            # — only `step_started` was. `agent events`/`agent replay` silently
+            # never showed how or why a step actually resolved.
+            for outcome in outcomes:
+                await emit(deps, outcome.event)
 
             approval_needed = next((o for o in outcomes if o.requires_approval), None)
             if approval_needed is not None:
@@ -291,8 +297,17 @@ class PlanAndExecuteStrategy:
             event = build_event(
                 task.task_id, "step_failed", f"{step.tool_name} failed: {message}", step_id=step_id
             )
+            # Recorded here (not just in the event above) so a later replan can see
+            # *why* this step failed via `state.step_results` — see `planner
+            # ._failure_reason`. `result.output` is empty on failure anyway.
             outcome = _StepOutcome(
-                step_id, "failed", result.output, None, False, event, seconds=result.latency_seconds
+                step_id,
+                "failed",
+                {"error": message},
+                None,
+                False,
+                event,
+                seconds=result.latency_seconds,
             )
             await self._maybe_record_spend(task, deps, outcome)
             return outcome
@@ -423,6 +438,28 @@ class PlanAndExecuteStrategy:
     async def _early_stop(
         self, task: AgentTask, state: AgentState, deps: AgentDependencies, reason: str
     ) -> AgentState:
+        """Stops gathering further evidence, but still runs the plan's terminal
+        step(s) if they're actually runnable now — skipping them outright used to
+        mean "done" sometimes meant no `IncidentReport` (or other goal-mandated
+        final output) was ever produced, silently defeating the one thing the task
+        was actually asked for. A sink step whose own dependencies never finished
+        (because *they* got skipped) still can't run with integrity and is left
+        skipped, same as before.
+        """
+        completed = {s.step_id for s in state.plan.steps if s.status == "done"}
+        sinks = sink_step_ids(state.plan)
+        runnable_sinks = [
+            step_id for step_id in ready_steps(state.plan, completed) if step_id in sinks
+        ]
+
+        if runnable_sinks:
+            outcomes = await asyncio.gather(
+                *(self._run_step(task, state, deps, step_id) for step_id in runnable_sinks)
+            )
+            state = self._merge_level(state, outcomes)
+            for outcome in outcomes:
+                await emit(deps, outcome.event)
+
         steps = [
             step.model_copy(update={"status": "skipped"})
             if step.status in ("pending", "ready")

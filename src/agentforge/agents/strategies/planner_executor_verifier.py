@@ -88,7 +88,9 @@ class PlannerExecutorVerifierStrategy:
                 )
                 return state
 
-            revised = await planner.replan(state.plan, state.evidence)
+            revised = await planner.replan(
+                state.plan, state.evidence, step_results=state.step_results
+            )
             state = state.model_copy(
                 update={
                     "plan": revised,
