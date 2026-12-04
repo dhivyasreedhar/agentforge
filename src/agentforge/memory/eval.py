@@ -1,7 +1,8 @@
 """A small, self-contained, reproducible comparison harness measuring memory's own
 effectiveness against a conversation-history-only baseline — **not** the general
-cross-cutting Evaluation Harness (still a future phase's `GoldenScenario`/fault-
-injection system). Deliberately does not depend on `agentforge.agents`: it drives
+cross-cutting evaluation harness (the separate `GoldenScenario`/fault-injection
+system in `agentforge.evaluation`/`agentforge.scenarios`). Deliberately does not
+depend on `agentforge.agents`: it drives
 `MemoryManager` and `ContextAssembler` directly, calling a `ModelProvider` itself,
 so this module never needs the full orchestrator/strategy machinery to demonstrate
 whether memory helps.

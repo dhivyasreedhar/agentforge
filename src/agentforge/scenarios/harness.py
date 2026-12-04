@@ -5,11 +5,11 @@ own injected `snapshot_fn`/`investigate_fn` callables need a real caller to buil
 
 `scenarios.runner`'s own docstring deliberately keeps that module a thin orchestrator
 over `core.models`/`scenarios.models` only, leaving "the actual tool-calling
-composition" to a composition root. Before Phase 12 there was exactly one such
-caller (`cli.py`'s `_cmd_scenarios_run`/`_cmd_evaluate_run_scenarios`, with the wiring
-inlined); the new `/v1/benchmarks` API route needs the identical composition, so this
-module factors it out into one shared implementation both callers use — never two
-copies of the same ~30 lines of client/injector wiring drifting apart.
+composition" to a composition root. Before this module existed there was exactly
+one such caller (`cli.py`'s `_cmd_scenarios_run`/`_cmd_evaluate_run_scenarios`, with
+the wiring inlined); the `/v1/benchmarks` API route needs the identical composition,
+so this module factors it out into one shared implementation both callers use —
+never two copies of the same ~30 lines of client/injector wiring drifting apart.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ async def run_golden_scenario(
     fault (always, even on failure — `run_scenario`'s own `finally`), and returns
     the fault-injection record, the investigation's `task_id`, and its
     `ExecutionResult`. Raises whatever `run_scenario`/the investigation itself
-    raises — callers that want the Phase 10 batch's "one scenario's failure
+    raises — callers that want the evaluation batch's "one scenario's failure
     doesn't lose the others" behavior catch `(AgentForgeError, TimeoutError)`
     themselves, same as `cli.py` already does.
     """
@@ -100,7 +100,7 @@ async def score_scenario_run(
     *,
     eval_store: PostgresEvaluationStore | None = None,
 ) -> list[MetricResult]:
-    """Scores an already-finished investigation (Phase 10): reads the real
+    """Scores an already-finished investigation: reads the real
     `AgentState`/`ExecutionEvent`s back from the checkpoint store, extracts the
     `IncidentReport` if one was produced, and runs the real
     `AffectedServiceMatch`/`RootCauseKeywordMatch`/`Cost`/`Latency` metrics.

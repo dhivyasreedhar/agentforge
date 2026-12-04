@@ -1,8 +1,8 @@
-"""Caller auth for the `/v1/*` surface (Phase 12) — a single static API key, not a
+"""Caller auth for the `/v1/*` surface — a single static API key, not a
 user/session system (see `docs/ARCHITECTURE.md` Section 8: no second caller existed
-before this phase, so no auth existed either; a browsable dashboard is that second
-caller, and a static bearer token is the minimal mechanism that closes the gap
-without inventing a user database this project has no other need for).
+before the dashboard, so no auth existed either; a browsable dashboard is that
+second caller, and a static bearer token is the minimal mechanism that closes the
+gap without inventing a user database this project has no other need for).
 
 Fails closed: an unconfigured `Settings.api_auth_token` means every guarded route
 returns 503 ("auth not configured"), never a silent "no auth required" fallback —

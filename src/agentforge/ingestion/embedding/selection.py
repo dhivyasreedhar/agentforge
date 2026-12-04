@@ -1,4 +1,4 @@
-"""Which chunks actually get indexed: each document's Phase 4 *default* chunking
+"""Which chunks actually get indexed: each document's *default* chunking
 strategy (already the identified best-fit per document type — see
 `ingestion.chunking.registry.default_strategy_for`), plus the `parent_child`
 strategy's output indexed separately so `ParentChildRetriever` has real

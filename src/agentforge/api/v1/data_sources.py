@@ -1,4 +1,4 @@
-"""`/v1/data-sources` — Phase 1 ingestion config + manifests/reports, and
+"""`/v1/data-sources` — the ingestion pipeline's config + manifests/reports, and
 triggering a real (re-)ingest run in the background. Thin wrappers over
 `ingestion.config.load_ingestion_config`, `ingestion.manifest.IngestionManifest`,
 `ingestion.report.IngestionReport`, and `ingestion.pipeline.IngestionPipeline` —

@@ -1,6 +1,6 @@
-"""Reference workflows: ready-made `AgentTask`s for the three investigation shapes
-this phase demonstrates — technical documentation investigation (Phase 7's retrieval
-stack over ingested docs, via the `knowledge_retrieval` tool), GitHub issue
+"""Reference workflows: ready-made `AgentTask`s for three investigation shapes —
+technical documentation investigation (the retrieval infrastructure's stack over
+ingested docs, via the `knowledge_retrieval` tool), GitHub issue
 investigation (the real `github_issue_get`/`github_commit_list` integrations), and
 multi-source engineering question answering (knowledge retrieval + source code
 search + log query combined, letting the planner decide which sources are actually
@@ -96,7 +96,7 @@ def build_incident_investigation_task(
     budget: Budget = _DEFAULT_BUDGET,
     max_replan_rounds: int = 3,
 ) -> AgentTask:
-    """The OTel Demo reference investigation (Phase 5): combines live telemetry,
+    """The OTel Demo reference investigation: combines live telemetry,
     documentation, source code, and past investigations, and requires the agent to
     finish with `generate_incident_report` rather than a free-form answer —
     `IncidentReport` rejects a call with no supporting observations. When

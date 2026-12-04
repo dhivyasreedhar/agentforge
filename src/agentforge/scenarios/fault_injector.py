@@ -8,7 +8,7 @@ reading flagd's own OFREP HTTP evaluation API
 (`POST /ofrep/v1/evaluate/flags/{key}`) before returning — never assumes a file
 write alone means the fault is live.
 
-Every flag used by this phase's scenarios (see `definitions.py`) is a plain
+Every flag used by these scenarios (see `definitions.py`) is a plain
 `defaultVariant` toggle, except `productCatalogFailure`, whose real JSON shape
 (confirmed from the pinned upstream checkout) encodes its fault behind a
 `targeting` rule — `{"if": [<condition>, <then>, <else>]}` — rather than
@@ -31,7 +31,8 @@ from agentforge.core.models import GoldenScenario
 from agentforge.scenarios.models import FaultInjectionRecord
 
 _TARGETING_FLAG = "productCatalogFailure"
-# The real targeting rule's condition (confirmed live, Phase 5) is
+# The real targeting rule's condition (confirmed live against the real OTel
+# Demo) is
 # {"==": [{"var": "product_id"}, "OLJCESPC7Z"]} — it only ever takes the `if[1]`
 # branch we write/confirm when the evaluation context actually supplies a
 # matching product_id; an empty context always falls through to the (hardcoded
@@ -65,7 +66,8 @@ class FaultInjector:
         self, flag_key: str, expected_variant: str, *, timeout_seconds: float = 3.0
     ) -> bool:
         """Polls OFREP until it reports `expected_variant`, or `timeout_seconds`
-        elapses. A real race confirmed live (Phase 5): flagd's own file-watcher
+        elapses. A real race confirmed live against the real OTel Demo: flagd's
+        own file-watcher
         hot-reload is fast (observed well under 0.5s) but not instantaneous — a
         single evaluate call made immediately after the file write can still read
         the *previous* variant, producing a false-negative confirmation. Comparing
@@ -98,9 +100,9 @@ class FaultInjector:
         self, scenario: GoldenScenario, variant: str | None = None
     ) -> FaultInjectionRecord:
         # Defaults to scenario.flag_variant rather than a hardcoded "on": a real
-        # bug found live (Phase 5) was that a hardcoded "on" is invalid for
-        # imageSlowLoad, whose variants are duration-valued ("10sec"/"5sec"/"off")
-        # with no "on" variant at all.
+        # bug found live was that a hardcoded "on" is invalid for imageSlowLoad,
+        # whose variants are duration-valued ("10sec"/"5sec"/"off") with no "on"
+        # variant at all.
         variant = variant if variant is not None else scenario.flag_variant
         config = self._load()
         original_variant = self._current_variant(config, scenario.injected_fault)

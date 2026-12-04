@@ -1,8 +1,9 @@
 """Resolves `{"$ref": "step:<step_id>.output.<path>"}` markers in a `PlanStep`'s
 `tool_arguments` against prior steps' real recorded outputs (`AgentState.
-step_results`) — the same explicit, anti-fabrication `$ref` convention Phase 2's
-`tools.executor` uses for invocation outputs, independently implemented here (not
-imported) since `agents` must not depend on `tools`'s concrete module. A literal
+step_results`) — the same explicit, anti-fabrication `$ref` convention the tool
+execution framework's `tools.executor` uses for invocation outputs, independently
+implemented here (not imported) since `agents` must not depend on `tools`'s
+concrete module. A literal
 value — even one that merely looks like a plausible id — is never reinterpreted as a
 reference; only an explicit `$ref` marker that resolves to a real, already-recorded
 step output is ever treated as grounded.

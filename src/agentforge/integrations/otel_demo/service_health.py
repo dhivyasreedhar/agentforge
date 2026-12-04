@@ -1,7 +1,7 @@
 """`get_service_health` — a service's real request rate, error rate, and latency
 (RED metrics), derived from the OTel Collector's `span_metrics` connector output in
-Prometheus — never fabricated or estimated. Live verification (Phase 5) against a
-real running instance found the connector's actual metric names are prefixed with
+Prometheus — never fabricated or estimated. Live verification against a real
+running instance found the connector's actual metric names are prefixed with
 `traces_span_metrics_` (`traces_span_metrics_calls_total`,
 `traces_span_metrics_duration_milliseconds_bucket`), not the bare `calls_total`/
 `duration_milliseconds` originally assumed as the connector's documented defaults —

@@ -3,9 +3,9 @@
 `jaeger_query` extension (confirmed from `src/jaeger/config.yml` in the pinned
 upstream checkout) serves its HTTP query API under `base_path: /jaeger/ui`, keeping
 the classic Jaeger v1 API shape (`/api/traces`, `/api/traces/{traceID}`) underneath
-that prefix. This exact path has not yet been confirmed against a *running*
-instance — flagged honestly, not assumed — see docs/OTEL_DEMO.md for whether this
-phase's live verification corrected it.
+that prefix. This exact path was later confirmed against a real running instance —
+`service_dependencies.py`'s `/dependencies` endpoint lives under the same
+`/jaeger/ui/api` base and was live-verified there.
 
 The `client` passed to each builder is a shared `httpx.AsyncClient` built once by
 `otel_demo_clients.build_jaeger_client` and torn down by whoever built it (same

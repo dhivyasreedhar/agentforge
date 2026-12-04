@@ -4,8 +4,8 @@ Checks two things: that configuration actually loads, and — for whichever of
 database_url/redis_url/qdrant_url are configured — that the host:port is reachable
 over TCP within a short timeout. This deliberately does not speak each service's
 wire protocol (no asyncpg/redis/qdrant-client dependency): those services are
-optional infrastructure that nothing in this phase's code queries yet, so a real
-protocol-level check would be exactly the unnecessary dependency this phase avoids.
+optional infrastructure that nothing in this codebase queries yet, so a real
+protocol-level check would be exactly the unnecessary dependency avoided here.
 A TCP reachability check is still a genuine, working check, not a placeholder.
 """
 

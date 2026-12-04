@@ -1,4 +1,5 @@
-"""`/v1/retrieval` — direct access to the real Phase 7 `RetrievalStack`, for the
+"""`/v1/retrieval` — direct access to the real retrieval infrastructure's
+`RetrievalStack`, for the
 dashboard's retrieval-debugging page (comparing `dense_score`/`sparse_score`/
 `fused_score`/`rerank_score` across strategies for the same query). The stack
 itself is built once at app startup (`api/app.py`'s `lifespan`), not per request —

@@ -4,9 +4,9 @@ definitions, and selected prior tool results, combined under one deterministic
 token budget. This is a new, more general module — it does not replace
 `retrieval.context_assembler.ContextAssembler` (that one stays the single-source,
 `RetrievalResult`-specific assembler `kb`/retrieval code already uses); this one is
-the multi-source assembler this phase's request asks for, reusing the same
-hash+cosine dedup *technique* (`memory.scoring`) independently rather than importing
-that module, per the project's layering rule.
+the multi-source assembler the memory subsystem needs, reusing the same hash+cosine
+dedup *technique* (`memory.scoring`) independently rather than importing that
+module, per the project's layering rule.
 
 **Untrusted data**: every `content`/`text` string this module assembles is rendered
 as plain text in the final prompt — never executed, interpreted, or treated as an

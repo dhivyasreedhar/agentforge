@@ -1,10 +1,10 @@
 """`PostgresEvaluationStore` — persists scored runs for regression tracking over
-time (Phase 10's exit criteria), same `CREATE TABLE IF NOT EXISTS` bootstrap
-convention as `agents.checkpoint.PostgresCheckpointStore`. One table,
-`evaluation_runs`, designed from the start with `policy_name`/`repetition`/
-`ablation_flags` columns so Phase 11's experiment sweep writes into the same table
-instead of inventing a second one — `policy_name` defaults to `"baseline"` for a
-Phase 10 run with no adaptive policy involved.
+time, same `CREATE TABLE IF NOT EXISTS` bootstrap convention as
+`agents.checkpoint.PostgresCheckpointStore`. One table, `evaluation_runs`, designed
+from the start with `policy_name`/`repetition`/`ablation_flags` columns so the
+adaptive-budget-aware-execution experiment sweep writes into the same table instead
+of inventing a second one — `policy_name` defaults to `"baseline"` for a plain
+evaluation run with no adaptive policy involved.
 """
 
 from __future__ import annotations

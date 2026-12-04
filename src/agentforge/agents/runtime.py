@@ -41,19 +41,19 @@ class AgentDependencies:
     stream or frontend would attach to.
     """
     memory: MemoryWriter | None = None
-    """Optional, additive (Phase 8): when set, `AgentOrchestrator` writes an
-    episodic summary when a task reaches a terminal status. `None` changes nothing
-    about any strategy's behavior — memory integration is deliberately this thin,
-    not rewired into strategy control flow (see `docs/MEMORY.md`).
+    """Optional, additive: when set, `AgentOrchestrator` writes an episodic summary
+    when a task reaches a terminal status. `None` changes nothing about any
+    strategy's behavior — memory integration is deliberately this thin, not rewired
+    into strategy control flow (see `docs/MEMORY.md`).
     """
     budget_controller: BudgetController | None = None
-    """Optional, additive (Phase 11): when set, `plan_and_execute`/
-    `planner_executor_verifier` consult it for per-step model-tier/retrieval-depth
-    allocation and for the verify/stop decisions. `None` (the default) reproduces
-    every strategy's pre-Phase-11 behavior exactly — always `task.model_id`, no
-    retrieval-depth override, verification always runs, no early stop — which is
-    itself one of Phase 11's fixed baselines ("no adaptive policy at all"), not a
-    placeholder.
+    """Optional, additive: when set, `plan_and_execute`/`planner_executor_verifier`
+    consult it for per-step model-tier/retrieval-depth allocation and for the
+    verify/stop decisions. `None` (the default) reproduces the fixed, non-adaptive
+    behavior every strategy had before adaptive budget-aware execution existed —
+    always `task.model_id`, no retrieval-depth override, verification always runs,
+    no early stop — which is itself one of that research contribution's fixed
+    baselines ("no adaptive policy at all"), not a placeholder.
     """
 
 
@@ -74,8 +74,8 @@ class ExecutionStrategy(Protocol):
     async def reject_step(
         self, task: AgentTask, state: AgentState, deps: AgentDependencies
     ) -> AgentState:
-        """Phase 12: a human denial of the one pending `awaiting_approval` step —
-        the counterpart to `AgentOrchestrator.approve_step`'s resume-via-`run`. No
+        """A human denial of the one pending `awaiting_approval` step — the
+        counterpart to `AgentOrchestrator.approve_step`'s resume-via-`run`. No
         tool is re-invoked; each strategy records the denial exactly as it already
         records any other failed step, per that strategy's own recovery semantics
         (ReAct feeds it back to the model and continues; Plan-and-Execute/Planner-

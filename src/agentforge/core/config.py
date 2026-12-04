@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = Field(default=8000, ge=1, le=65535)
 
-    # Phase 12: the API's own caller auth (distinct from every other *_api_key field
+    # The API's own caller auth (distinct from every other *_api_key field
     # below, which authenticate this app's outbound calls to third-party services).
     # `api_auth_token` unset means every /v1/* route fails closed with 503, never a
     # silent "no auth required" fallback — see api/auth.py. `cors_allow_origins`
@@ -34,14 +34,15 @@ class Settings(BaseSettings):
     api_auth_token: SecretStr | None = None
     cors_allow_origins: list[str] = Field(default_factory=list)
 
-    # Optional local infrastructure (docker-compose). None of these are required for
-    # Phase 0 — nothing in the codebase queries them yet. When set, the health check
-    # reports their TCP reachability; when unset, they're reported as "not configured".
+    # Optional local infrastructure (docker-compose). None of these are required to
+    # run the project at all — nothing in the codebase queries them yet. When set,
+    # the health check reports their TCP reachability; when unset, they're reported
+    # as "not configured".
     database_url: AnyUrl | None = None
     redis_url: AnyUrl | None = None
     qdrant_url: AnyUrl | None = None
 
-    # Ingestion (Phase 1). data_dir holds raw/ and processed/ subtrees — see
+    # Ingestion. data_dir holds raw/ and processed/ subtrees — see
     # docs/ARCHITECTURE.md's "keep raw separate from processed" requirement and
     # ingestion/pipeline.py. github_token is optional: unauthenticated GitHub API
     # access works but is rate-limited to 60 requests/hour; set it to raise that
@@ -49,13 +50,13 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     github_token: SecretStr | None = None
 
-    # Retrieval (Phase 7). hosted_embedding_* are optional — a local open-weight
+    # Retrieval. hosted_embedding_* are optional — a local open-weight
     # model (fastembed) is the default and requires neither; set both only to use
     # an OpenAI-Embeddings-API-compatible hosted provider instead.
     hosted_embedding_base_url: AnyUrl | None = None
     hosted_embedding_api_key: SecretStr | None = None
 
-    # Model Gateway (Phase 3). API keys are optional — an adapter whose key is unset
+    # Model inference gateway. API keys are optional — an adapter whose key is unset
     # simply can't be called (ModelProviderError), reported honestly rather than
     # guessed around. Base URLs default to each provider's real public endpoint but
     # are overridable (an OpenAI-compatible proxy, Azure OpenAI, etc.).
@@ -69,7 +70,7 @@ class Settings(BaseSettings):
     local_model_base_url: AnyUrl = AnyUrl("http://localhost:11434/v1")
     local_model_api_key: SecretStr | None = None
 
-    # OTel Demo reference application (Phase 5). Defaults match the real upstream
+    # OTel Demo reference application. Defaults match the real upstream
     # demo's own .env at the pinned revision (see scripts/otel_demo.sh) — Jaeger's
     # UI/query API, Prometheus's HTTP API, and OpenSearch's REST API, each only
     # reachable once `scripts/otel_demo.sh up` has actually started the

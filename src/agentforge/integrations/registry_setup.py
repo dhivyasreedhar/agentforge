@@ -60,8 +60,8 @@ def build_default_registry(
     `httpx.AsyncClient` built with a `MockTransport`) — production code always
     leaves them as `None` and gets a real client built from `settings`.
     `episodic` wires `retrieve_similar_incidents` in when the caller already has a
-    real `MemoryManager` (Phase 8); left `None`, that one tool simply doesn't
-    register, same conditional pattern as the Postgres tool below. `scenario_id`
+    real `MemoryManager` (the memory subsystem); left `None`, that one tool simply
+    doesn't register, same conditional pattern as the Postgres tool below. `scenario_id`
     is threaded into `generate_incident_report` so reports produced during a
     fault-injection scenario run carry it — `None` for an organic investigation.
     """

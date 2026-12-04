@@ -54,8 +54,8 @@ def build_chunk(
     heading_context: list[str] | None = None,
     parent_chunk_id: str | None = None,
 ) -> Chunk:
-    """Constructs a `Chunk` with every field the Phase 4 request named
-    explicitly: stable id, parent document id, source location (document URI +
+    """Constructs a `Chunk` with every field this subsystem's design calls
+    for explicitly: stable id, parent document id, source location (document URI +
     line range), source revision, heading/symbol context, content, token count,
     chunk index, content hash, and the parent-child relationship field.
     """

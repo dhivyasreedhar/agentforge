@@ -1,10 +1,9 @@
 """The chunking analysis report: total documents/chunks, token-length
 distribution, duplicate rate, processing throughput, chunk size by document
 type, and on-disk storage usage — read from whatever `(source, strategy)`
-chunk runs already exist under `data/processed/*/chunks/*/`. This is the
-"analysis script" the Phase 4 request asked for, exposed as a real CLI
-command (`agentforge chunks analyze`) rather than a separate file, consistent
-with how `agentforge ingest stats` already works.
+chunk runs already exist under `data/processed/*/chunks/*/`. Exposed as a real
+CLI command (`agentforge chunks analyze`) rather than a separate script,
+consistent with how `agentforge ingest stats` already works.
 """
 
 from __future__ import annotations

@@ -6,7 +6,7 @@ reasonably-formatted code (verified against the real Ruby file in this
 project's corpus — see docs/CHUNKING_ANALYSIS.md) but is not a real parser:
 it does not understand strings, comments, or heredocs, so a boundary keyword
 appearing inside one of those could misfire. A real multi-language answer
-would be tree-sitter; that's a deferred improvement, not built this phase.
+would be tree-sitter; that's a deferred improvement, not built here.
 """
 
 from __future__ import annotations

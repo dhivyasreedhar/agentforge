@@ -1,8 +1,9 @@
 """In-memory record of every invocation this process has executed: its request, its
 result, and its execution trace(s) (one per attempt). Backs both idempotency (look up
 a prior result by key before re-running) and `$ref` resolution (look up a prior
-invocation's output by id) — no new persistent database this phase; a real DB-backed
-store is future work once something needs invocations to survive a process restart.
+invocation's output by id) — no persistent database backing this yet; a real
+DB-backed store is future work once something needs invocations to survive a
+process restart.
 """
 
 from __future__ import annotations

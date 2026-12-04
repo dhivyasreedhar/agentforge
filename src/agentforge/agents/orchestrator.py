@@ -128,12 +128,13 @@ class AgentOrchestrator:
         try:
             state = await strategy.run(task, state, self._deps)
         except (AgentForgeError, TimeoutError) as exc:
-            # Found live (Phase 12): an uncaught strategy error used to leave the
-            # last checkpointed state (often still "running") stuck forever for any
-            # poller — a direct CLI caller sees the crash, but `GET /v1/agent-tasks/
-            # {id}` has no exception to show, just whatever was last saved. Persist
-            # a real terminal state before re-raising, so every caller, not just the
-            # one that happened to crash, sees the run actually ended.
+            # Found live while building the dashboard's API: an uncaught strategy
+            # error used to leave the last checkpointed state (often still
+            # "running") stuck forever for any poller — a direct CLI caller sees the
+            # crash, but `GET /v1/agent-tasks/{id}` has no exception to show, just
+            # whatever was last saved. Persist a real terminal state before
+            # re-raising, so every caller, not just the one that happened to crash,
+            # sees the run actually ended.
             state = state.model_copy(update={"status": "failed", "updated_at": datetime.now(UTC)})
             await self._deps.checkpoint_store.save_state(state)
             await emit(self._deps, build_event(task.task_id, "task_failed", f"run crashed: {exc}"))

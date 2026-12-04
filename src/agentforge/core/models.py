@@ -3,9 +3,9 @@
 These are the only concrete classes in `core` beyond exceptions — everything else in
 `core` is a `Protocol` (see protocols.py). Fields mirror the architecture doc. The
 completion/capability models (`CompletionRequest`/`CompletionResponse`/
-`ModelCapabilities`/etc.) are real as of Phase 3's Model Gateway — their cost/token/
-latency contract is needed by every later phase, including the Phase 12 research
-contribution.
+`ModelCapabilities`/etc.) are real, backing the model inference gateway — their
+cost/token/latency contract is needed by every later subsystem built on top of it,
+including adaptive budget-aware execution's research contribution.
 """
 
 from __future__ import annotations
@@ -91,8 +91,8 @@ RetrievalStrategy = Literal[
 class RetrievalResult(BaseModel):
     """A single piece of evidence returned by retrieval, with full provenance and
     whatever scores the strategy that produced it actually computed. Replaces the
-    Phase 0 design sketch `RetrievedChunk` (never implemented) now that retrieval is
-    real — see docs/ROADMAP.md Phase 5 and ADR 0001.
+    original design sketch `RetrievedChunk` (never implemented) now that retrieval
+    is real — see docs/ROADMAP.md's retrieval infrastructure section and ADR 0001.
     """
 
     chunk_id: str
@@ -263,10 +263,11 @@ class PlanStep(BaseModel):
     kind: PlanStepKind
     tool_name: str | None = None
     tool_arguments: dict[str, Any] | None = None
-    """May contain Phase 2's `{"$ref": "step:<id>.output.<path>"}` markers pointing at
-    a prior step's real recorded output — see `agents/grounding.py`. A literal value
-    is never silently reinterpreted as a reference, the same anti-fabrication
-    guarantee Phase 2's tool `$ref`s give.
+    """May contain the tool execution framework's `{"$ref":
+    "step:<id>.output.<path>"}` markers pointing at a prior step's real recorded
+    output — see `agents/grounding.py`. A literal value is never silently
+    reinterpreted as a reference, the same anti-fabrication guarantee the tool
+    execution framework's own tool `$ref`s give.
     """
     status: PlanStepStatus = "pending"
 
@@ -312,7 +313,8 @@ class AgentTask(BaseModel):
     max_replan_rounds: NonNegativeInt = 3
     """Bounded recovery: how many replan rounds `planner_executor_verifier` (and the
     single failure-triggered replan `plan_and_execute` allows) may use — separate
-    from a tool's own per-call retry budget (Phase 2's `ToolDefinition.max_retries`).
+    from a tool's own per-call retry budget (the tool execution framework's
+    `ToolDefinition.max_retries`).
     """
     created_at: datetime
 
@@ -424,8 +426,9 @@ class CompletionMessage(BaseModel):
 class ModelToolSpec(BaseModel):
     """A tool description passed to a model so it can choose to call it. Deliberately
     decoupled from `tools.ToolDefinition` — `core` must never depend on a subpackage.
-    Building one from a registered `ToolDefinition` is integration glue for whichever
-    future phase wires the tool registry into an agent loop, not this phase's job.
+    Building one from a registered `ToolDefinition` is integration glue that belongs
+    to the agent engine, which wires the tool registry into an agent loop; it is
+    not this module's job.
     """
 
     name: str
@@ -518,8 +521,8 @@ class ModelCapabilities(BaseModel):
 
 class RoutingPolicy(BaseModel):
     """A simple, configurable fallback chain — explicitly not the adaptive, learned
-    router that is Phase 12's research contribution. `model_ids` are tried in order;
-    the first one that completes successfully wins.
+    router that is adaptive budget-aware execution's research contribution.
+    `model_ids` are tried in order; the first one that completes successfully wins.
     """
 
     name: str
@@ -539,9 +542,9 @@ class MemoryRecord(BaseModel):
     `task_id`/`session_id`/`tenant_id` are the isolation axes: a query is only ever
     scoped by the caller's own task/session/tenant, never leaking across them (see
     `MemoryStore` in protocols.py). `source_refs` is this model's provenance trail —
-    e.g. `"step:s1"`, `"tool:search"` — the same anti-fabrication posture Phase 4's
-    `EvidenceReference` takes: a semantic/procedural record with no `source_refs` is
-    rejected by `MemoryWritePolicy` before it is ever written (see
+    e.g. `"step:s1"`, `"tool:search"` — the same anti-fabrication posture the agent
+    engine's `EvidenceReference` takes: a semantic/procedural record with no
+    `source_refs` is rejected by `MemoryWritePolicy` before it is ever written (see
     `agentforge.memory.write_policy`), so a model's bare, ungrounded assertion is
     never silently promoted to a persistent fact.
     """
@@ -604,7 +607,7 @@ FaultCategory = Literal[
 
 class GoldenScenario(BaseModel):
     """A ground-truth evaluation scenario, manufactured via fault injection.
-    See docs/RESEARCH_PLAN.md, docs/DATA_SOURCES.md, and (Phase 5) docs/OTEL_DEMO.md.
+    See docs/RESEARCH_PLAN.md, docs/DATA_SOURCES.md, and docs/OTEL_DEMO.md.
     """
 
     scenario_id: str
@@ -612,16 +615,17 @@ class GoldenScenario(BaseModel):
     injected_fault: str
     flag_variant: str = "on"
     """The variant `FaultInjector.activate` writes for `injected_fault` — not
-    always literally `"on"`: live verification (Phase 5) found at least one real
-    flag (`imageSlowLoad`) whose variants are duration-valued (`"10sec"`/`"5sec"`/
-    `"off"`), with no `"on"` variant at all. `flagd`'s own `defaultVariant` is
+    always literally `"on"`: live verification against the OTel Demo reference
+    application found at least one real flag (`imageSlowLoad`) whose variants are
+    duration-valued (`"10sec"`/`"5sec"`/`"off"`), with no `"on"` variant at all.
+    `flagd`'s own `defaultVariant` is
     always `"off"` for every flag used here — that's what `FaultInjector.restore`
     reverts to, a separate thing from this field.
     """
     expected_service: str
     expected_root_cause: str
     root_cause_keywords: list[str] = Field(default_factory=list)
-    """Phase 10's `RootCauseKeywordMatch` metric scoring vocabulary: explicit,
+    """The evaluation harness's `RootCauseKeywordMatch` metric scoring vocabulary: explicit,
     human-authored terms that should appear in a *correct* report's observations or
     remediation. Stated directly here rather than parsed out of
     `expected_root_cause` with NLP — deterministic scoring needs ground truth that
@@ -638,7 +642,7 @@ class GoldenScenario(BaseModel):
 
 
 class IncidentReport(BaseModel):
-    """The required shape of an investigation's final output (Phase 5): every field
+    """The required shape of an investigation's final output: every field
     is evidence-backed, never a bare model assertion. `generate_incident_report`
     (the tool that constructs this) rejects a call with no `observations` or no
     `affected_services` via `IncidentReportRejectedError` — see
@@ -675,11 +679,11 @@ class MetricResult(BaseModel):
 
 
 class ScoringContext(BaseModel):
-    """Everything a Phase 10 `EvaluationMetric` needs about one completed run —
-    `EvaluationMetric.score`'s original Phase 0 sketch took just `ExecutionResult`,
-    which turns out too narrow once actually implemented (same lesson Phase 8's
-    `MemoryStore` and Phase 11's `BudgetController` each already taught about their
-    own Phase 0 sketches): accuracy scoring needs the structured `IncidentReport`
+    """Everything the evaluation harness's `EvaluationMetric` needs about one
+    completed run — `EvaluationMetric.score`'s original design sketch took just
+    `ExecutionResult`, which turns out too narrow once actually implemented (same
+    lesson `MemoryStore` and `BudgetController` each already taught about their
+    own original design sketches): accuracy scoring needs the structured `IncidentReport`
     (not part of `ExecutionResult` — it's a tool-call output specific to the
     incident-investigation workflow, not every workflow), and latency needs the
     real event timestamps, not an estimate.
@@ -700,7 +704,8 @@ SourceType = Literal["local_directory", "git_repository", "github_api"]
 
 class DocumentMetadata(BaseModel):
     """Everything about where a Document came from and how it got here. Every field
-    the user's Phase 1 request named explicitly is here: original source URL/path,
+    the ingestion pipeline's original request named explicitly is here: original
+    source URL/path,
     source revision, content hash, ingestion timestamp, document type, and
     source-specific metadata (`extra`).
     """

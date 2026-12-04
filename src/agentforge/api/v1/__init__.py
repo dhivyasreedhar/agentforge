@@ -1,4 +1,4 @@
-"""Phase 12's versioned `/v1/*` API surface. Each submodule is one `APIRouter`
+"""The versioned `/v1/*` API surface. Each submodule is one `APIRouter`
 exposing one of the request's named endpoint groups; `api/app.py` mounts every
 router here with the `require_api_key` dependency and the `/v1` prefix.
 

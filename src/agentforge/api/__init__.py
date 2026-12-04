@@ -1,4 +1,4 @@
-"""HTTP surface. Phase 0 exposes only health/info endpoints; the investigation
-submit/inspect endpoints described in docs/ARCHITECTURE.md land in Phase 1 once
-there is an orchestration subsystem behind them to call.
+"""HTTP surface: `GET /`/`GET /health` plus a versioned, API-key-authenticated
+`/v1/*` surface covering agent tasks, retrieval, data sources, memory, tools,
+benchmarks, evaluations, and models. See `api/app.py`, `api/auth.py`, `api/v1/*`.
 """

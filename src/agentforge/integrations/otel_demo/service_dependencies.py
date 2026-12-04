@@ -24,7 +24,7 @@ def build_service_dependencies_tool(
     host = client.base_url.host
 
     async def get_service_dependencies(lookback_minutes: int = 60) -> dict[str, Any]:
-        # Confirmed against a real running instance (live verification, Phase 5):
+        # Confirmed against a real running instance (live verification):
         # unlike /traces, this endpoint takes endTs (epoch milliseconds) + lookback
         # in milliseconds — a "60m"-style duration string here is a 400, not a
         # degraded-but-valid query.

@@ -8,7 +8,7 @@ something no single document's own chunker call could ever see), and writes
 No incremental sync here, unlike `ingestion.pipeline`: chunking is a pure
 local transform of already-ingested content (no network), so re-running it is
 cheap and the output is simply regenerated in full — see
-docs/CHUNKING_ANALYSIS.md for why that's the right tradeoff at this phase.
+docs/CHUNKING_ANALYSIS.md for why that's the right tradeoff here.
 """
 
 from __future__ import annotations

@@ -1,4 +1,5 @@
-"""`/v1/evaluations` — Phase 10's regression-tracking history, read-only. Scoped
+"""`/v1/evaluations` — the evaluation harness's regression-tracking history,
+read-only. Scoped
 to the project's fixed 5 golden scenarios (`scenarios.definitions.SCENARIOS_BY_ID`,
 never expanded — see `docs/RESEARCH_PLAN.md`): `PostgresEvaluationStore` only
 exposes `history_for_scenario(scenario_id)`, so listing "all" evaluations loops

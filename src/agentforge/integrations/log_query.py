@@ -1,6 +1,7 @@
-"""Local structured log queries over the real Linux log sample Phase 1 ingestion
-already downloaded (`data/raw/loghub-linux-sample/Linux/Linux_2k.log_structured.csv`)
-— substring and structured-field (Level/Component) filters, no network involved.
+"""Local structured log queries over the real Linux log sample the ingestion
+pipeline already downloaded
+(`data/raw/loghub-linux-sample/Linux/Linux_2k.log_structured.csv`) — substring and
+structured-field (Level/Component) filters, no network involved.
 """
 
 from __future__ import annotations

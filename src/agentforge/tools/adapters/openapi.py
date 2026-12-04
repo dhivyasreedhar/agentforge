@@ -1,6 +1,6 @@
 """Parses an OpenAPI 3.x document into one registered tool per operation, built on
 top of `rest_api.build_rest_api_tool`. Only `path`/`query` parameters are supported
-(no request bodies, headers, or cookies this phase) — enough for genuinely read-only
+(no request bodies, headers, or cookies yet) — enough for genuinely read-only
 GET operations, which is deliberately all `include_methods` allows by default, since
 write operations need the permission/approval machinery wired in explicitly by the
 caller rather than auto-registered as safe.

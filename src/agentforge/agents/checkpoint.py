@@ -5,7 +5,7 @@ nothing, so it is not a real resumability guarantee, just a convenient default f
 tests and no-Postgres-configured runs. `PostgresCheckpointStore` is real, persisted
 storage, bootstrapped with a `CREATE TABLE IF NOT EXISTS` pair (same proportional-
 infra convention as `ingestion.embedding.qdrant_schema`'s `ensure_collection`) rather
-than a migration framework — this phase needs two tables, not a framework.
+than a migration framework — two tables don't need a framework.
 
 Verified live against the real compose Postgres: `asyncpg` returns a `jsonb` column
 as a plain JSON string by default (no custom codec needed), which is exactly what

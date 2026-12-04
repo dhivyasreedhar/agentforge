@@ -1,10 +1,11 @@
 """HTML parser: extracts <title> and visible text using the stdlib
 `html.parser` (no new dependency — this is a well-justified use of something
-already in Python, not a reason to add a heavier HTML library for Phase 1).
+already in Python, not a reason to add a heavier HTML library to the
+ingestion pipeline).
 
 Headings (`<h1>`-`<h6>`) are emitted as markdown-style `#`/`##`/... markers in
 the extracted content, not just flattened into plain text. This was added for
-the Phase 4 chunking subsystem's `HeadingAwareChunker`, which needs heading
+the chunking subsystem's `HeadingAwareChunker`, which needs heading
 structure to work the same way for HTML as it does for markdown — without
 this, HTML documents would have no heading context at all, since the original
 tag structure is gone once the Document is normalized to plain content.

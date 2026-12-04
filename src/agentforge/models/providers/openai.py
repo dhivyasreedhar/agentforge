@@ -1,10 +1,10 @@
 """`OpenAIProvider` — a real OpenAI Chat Completions API client, built against
 OpenAI's current official docs (`developers.openai.com/api/reference/resources/chat`,
 the live redirect target of `platform.openai.com/docs/api-reference/chat/create` as of
-this writing). Exercised live against the real API for the first time in Phase 11,
-once a real `OPENAI_API_KEY` existed (`gpt-5.4-mini`, via `agentforge models run`) —
-that live call surfaced a real bug this module's shared `_openai_wire.build_request_body`
-had baked in from an earlier, key-less phase: the real hosted API rejects `max_tokens`
+this writing). Exercised live against the real API for the first time once a real
+`OPENAI_API_KEY` existed (`gpt-5.4-mini`, via `agentforge models run`) — that live call
+surfaced a real bug this module's shared `_openai_wire.build_request_body` had baked
+in from earlier development without a key: the real hosted API rejects `max_tokens`
 outright (HTTP 400, "Use 'max_completion_tokens' instead"), unlike local Ollama, which
 silently ignores `max_completion_tokens` but honors `max_tokens`. Fixed by passing
 `max_tokens_field="max_completion_tokens"` below — see `_openai_wire.py`'s docstring.

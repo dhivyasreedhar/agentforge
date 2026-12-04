@@ -6,8 +6,8 @@ real flag from the pinned OTel Demo checkout's `src/flagd/demo.flagd.json` (tag
 root cause — it's the only text handed to the investigation agent (see
 `agents.workflows.build_incident_investigation_task`); `expected_root_cause` is
 ground truth compared against the agent's own `IncidentReport` afterward, not fed
-into its prompt. `root_cause_keywords` (Phase 10) is the deterministic scoring
-vocabulary `evaluation.metrics.RootCauseKeywordMatch` checks a report's
+into its prompt. `root_cause_keywords` is the deterministic scoring vocabulary
+`evaluation.metrics.RootCauseKeywordMatch` checks a report's
 observations/remediation against.
 """
 
@@ -19,8 +19,9 @@ LATENCY_IMAGE_SLOW_LOAD = GoldenScenario(
     scenario_id="latency-image-slow-load",
     category="latency",
     injected_fault="imageSlowLoad",
-    # Confirmed live (Phase 5): this flag's variants are {"10sec", "5sec", "off"}
-    # — no "on" variant exists at all, unlike every other scenario's flag.
+    # Confirmed live against the real OTel Demo: this flag's variants are
+    # {"10sec", "5sec", "off"} — no "on" variant exists at all, unlike every
+    # other scenario's flag.
     flag_variant="10sec",
     expected_service="frontend",
     root_cause_keywords=["imageSlowLoad", "delay", "image"],
@@ -37,11 +38,12 @@ FAILED_REQUESTS_CART_FAILURE = GoldenScenario(
     scenario_id="failed-requests-cart-failure",
     category="failed_requests",
     injected_fault="cartFailure",
-    # Confirmed live (Phase 10): this flag's variants are percentage-valued
-    # ({"10%","25%","50%","75%","90%","100%","off"}) — no "on" variant exists,
-    # the same class of mismatch Phase 5 already found and fixed for
-    # imageSlowLoad. "100%" makes the fault reliably observable within an
-    # investigation's budget rather than only intermittently triggering.
+    # Confirmed live against the real OTel Demo: this flag's variants are
+    # percentage-valued ({"10%","25%","50%","75%","90%","100%","off"}) — no
+    # "on" variant exists, the same class of mismatch already found and fixed
+    # for imageSlowLoad above. "100%" makes the fault reliably observable
+    # within an investigation's budget rather than only intermittently
+    # triggering.
     flag_variant="100%",
     expected_service="cart",
     root_cause_keywords=["cartFailure", "cart", "fail"],

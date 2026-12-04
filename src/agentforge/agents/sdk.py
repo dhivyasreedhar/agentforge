@@ -45,15 +45,16 @@ async def build_dependencies(
     scenario_id: str | None = None,
     budget_controller: BudgetController | None = None,
 ) -> AsyncIterator[AgentDependencies]:
-    """Wires real Phase 2 tools + Phase 3 model gateway + a `CheckpointStore`
-    (`PostgresCheckpointStore` when `settings.database_url` is configured, else
-    `InMemoryCheckpointStore` — honestly process-local only, per its own docstring)
-    + (Phase 8, closing a real wiring gap found during Phase 5's exploration — this
-    was declared on `AgentDependencies.memory` but never actually built here) a real
-    `MemoryManager` into one `AgentDependencies`, and tears every opened
+    """Wires the real tool execution framework's tools + the real model inference
+    gateway + a `CheckpointStore` (`PostgresCheckpointStore` when
+    `settings.database_url` is configured, else `InMemoryCheckpointStore` —
+    honestly process-local only, per its own docstring) + a real `MemoryManager`
+    (closing a real wiring gap found during the OTel Demo reference application's
+    exploration — this was declared on `AgentDependencies.memory` but never
+    actually built here) into one `AgentDependencies`, and tears every opened
     client/connection back down on exit. `scenario_id`, set only when this run
     investigates a deliberately injected `scenarios.fault_injector` fault, is
-    threaded into the `generate_incident_report` tool (Phase 5).
+    threaded into the `generate_incident_report` tool.
     """
 
     settings = settings or get_settings()

@@ -121,7 +121,7 @@ class GitHubApiConnector:
         items: list[SourceItem] = []
         for entry in entries:
             if entry.get("type") != "file":
-                continue  # one level deep only — no recursion into subdirectories this phase
+                continue  # one level deep only — no recursion into subdirectories
             relative_path = entry["path"]
             if not matches_globs(relative_path, self._include, self._exclude):
                 continue

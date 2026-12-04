@@ -5,9 +5,9 @@ inside a `START TRANSACTION READ ONLY` (via `asyncpg`'s `conn.transaction(readon
 True)`) — so even a write statement that slipped past the keyword guard would still
 be rejected by Postgres itself.
 
-Opens one connection per call rather than pooling — proportional to this phase, where
-exactly one example query tool exists; a connection pool is future work once there
-are enough database tools to justify one.
+Opens one connection per call rather than pooling — proportional to current scope,
+where exactly one example query tool exists; a connection pool is future work once
+there are enough database tools to justify one.
 """
 
 from __future__ import annotations

@@ -1,10 +1,10 @@
 """Source code search over a sandboxed local directory tree. Deterministic
 substring or regex search — explicitly not LLM-based. Two real registrations share
-this walk/regex logic: `build_source_code_search_tool` (Phase 2, unchanged —
-Phase 1 ingestion's `data/raw/<source>/`, sandboxed so a `source` argument can
-never escape that directory) and `build_search_source_code_tool` (Phase 5, new —
-the OTel Demo's own pinned checkout, a single fixed root with no `source`
-sub-argument since there's nothing to escape to).
+this walk/regex logic: `build_source_code_search_tool` (over the ingestion
+pipeline's `data/raw/<source>/`, sandboxed so a `source` argument can never escape
+that directory) and `build_search_source_code_tool` (over the OTel Demo's own
+pinned checkout, a single fixed root with no `source` sub-argument since there's
+nothing to escape to).
 """
 
 from __future__ import annotations

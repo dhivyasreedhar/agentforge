@@ -1,7 +1,8 @@
-"""Wraps Phase 5's real hybrid retrieval stack (`retrieval.factory.build_retrieval_stack`)
-as a registered tool. The stack (Qdrant client + embedding models) is only actually
-constructed on first real call, not at registration time, so `agentforge tools list`/
-`inspect` stay cheap even when nothing has queried this tool yet.
+"""Wraps the retrieval infrastructure's real hybrid retrieval stack
+(`retrieval.factory.build_retrieval_stack`) as a registered tool. The stack (Qdrant
+client + embedding models) is only actually constructed on first real call, not at
+registration time, so `agentforge tools list`/`inspect` stay cheap even when nothing
+has queried this tool yet.
 """
 
 from __future__ import annotations
@@ -31,12 +32,12 @@ def build_knowledge_retrieval_tool(settings: Settings) -> tuple[ToolDefinition, 
     async def knowledge_retrieval(
         query: str, k: int = 5, use_rerank: bool = False, use_multi_hop: bool = False
     ) -> dict[str, Any]:
-        """`use_rerank`/`use_multi_hop` (Phase 11) select a deeper retriever than
-        the default plain hybrid search — this is the real knob
-        `evaluation.policies`' adaptive retrieval-depth decision controls (see
+        """`use_rerank`/`use_multi_hop` select a deeper retriever than the default
+        plain hybrid search — this is the real knob `evaluation.policies`' adaptive
+        retrieval-depth decision controls (see
         `agents.strategies.plan_and_execute._run_step`). Both default `False` so a
-        model-driven call with neither argument reproduces pre-Phase-11 behavior
-        exactly.
+        model-driven call with neither argument reproduces the behavior from before
+        adaptive retrieval-depth selection was added, exactly.
         """
         stack = await _get_stack()
         retriever: Retriever

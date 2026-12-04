@@ -12,7 +12,7 @@ checkpointed snapshot is never written from two coroutines at once, and so budge
 spend (one step + whatever tokens/cost/seconds it used) is recorded exactly once per
 attempted step.
 
-Phase 11, additive: when `deps.budget_controller` is set, `_run_step` asks it to
+Additive: when `deps.budget_controller` is set, `_run_step` asks it to
 `allocate` each step's model tier/retrieval depth before running it — `StepBudget.
 model_tier` is used directly as the `model_id` passed to `deps.model.complete`; a
 concrete `BudgetController` (`agentforge.evaluation.policies`) resolves a tier name
@@ -391,9 +391,9 @@ class PlanAndExecuteStrategy:
         """A human denial of the one pending step — unlike `approve_step`'s resume,
         there is no tool to run: the step is recorded "failed" directly, exactly as
         `_execute_dag`'s own any-step-failed branch already does, with no auto-replan
-        (matching the existing, pre-Phase-12 precedent that a tool failing even after
-        approval also ends the task without a replan round — see `_resume_approval`'s
-        own "else" branch, unchanged by this method).
+        (matching the existing precedent that a tool failing even after approval
+        also ends the task without a replan round — see `_resume_approval`'s own
+        "else" branch, unchanged by this method).
         """
 
         pending = _pending_approval_step(state)

@@ -1,9 +1,10 @@
-"""`/v1/benchmarks` — runs one or all of the 5 golden scenarios for real (Phase 5's
-fault injection + a real investigation) and scores them (Phase 10), via the shared
-`scenarios.harness` composition functions `cli.py`'s `evaluate run-scenarios` also
-uses. Each run is real: it injects a real fault against the OTel Demo, so this
-route is deliberately synchronous (not backgrounded) — a caller gets the real
-scored result back, same shape as the CLI command.
+"""`/v1/benchmarks` — runs one or all of the 5 golden scenarios for real (the OTel
+Demo reference application's fault injection + a real investigation) and scores
+them via the evaluation harness, through the shared `scenarios.harness`
+composition functions `cli.py`'s `evaluate run-scenarios` also uses. Each run is
+real: it injects a real fault against the OTel Demo, so this route is
+deliberately synchronous (not backgrounded) — a caller gets the real scored
+result back, same shape as the CLI command.
 """
 
 from __future__ import annotations

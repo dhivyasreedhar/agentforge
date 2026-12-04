@@ -3,8 +3,8 @@ free-form model call: it takes the investigation's own evidence as explicit type
 arguments and either returns a validated `IncidentReport` or raises
 `IncidentReportRejectedError`. A root-cause narrative with no supporting
 observations or no named affected service is refused outright — the same
-anti-fabrication boundary-gate pattern as `MemoryWriteRejectedError` (Phase 8) and
-`GroundingViolationError` (Phase 2).
+anti-fabrication boundary-gate pattern as the memory subsystem's
+`MemoryWriteRejectedError` and the agent engine's `GroundingViolationError`.
 """
 
 from __future__ import annotations

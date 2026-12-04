@@ -1,4 +1,4 @@
-"""Memory & context management (Phase 8). Five memory kinds behind one swappable
+"""Memory & context management. Five memory kinds behind one swappable
 `core.protocols.MemoryStore`: `working` (active task scratch), `session`
 (conversation history), `episodic` (completed-investigation summaries), `semantic`
 (validated persistent facts, gated by `write_policy.MemoryWritePolicy` so an

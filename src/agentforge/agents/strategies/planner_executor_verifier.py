@@ -6,8 +6,8 @@ cancellation, budget checks, approval handling) is identical to `plan_and_execut
 so it's reused directly rather than re-implemented — the only new behavior here is
 the verify-then-maybe-replan loop around it.
 
-Phase 11, additive: when `deps.budget_controller` is set and its `should_verify`
-returns `False` for the current state, the verifier call is skipped entirely and the
+Additive: when `deps.budget_controller` is set and its `should_verify` returns
+`False` for the current state, the verifier call is skipped entirely and the
 executor's "done" state is accepted as-is -- the hook a disabled-verification
 ablation needs to actually save the verifier's model call, not just ignore its
 result.

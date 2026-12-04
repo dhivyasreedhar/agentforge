@@ -1,13 +1,15 @@
-"""Minimal CLI entry point: `agentforge version`, `agentforge healthcheck`,
-`agentforge ingest {list-sources,run,stats}` for the Phase 1 ingestion pipeline,
-`agentforge chunks {list-strategies,run,analyze}` for the Phase 6 chunking
-subsystem, `agentforge kb {index,query,benchmark}` for the Phase 7 retrieval
-infrastructure, `agentforge tools {list,inspect,run}` for the Phase 2 universal
-tool execution framework, `agentforge models {list,inspect,run,compare}` for the
-Phase 3 model inference gateway, `agentforge agent {run,run-workflow,status,
-events,resume,cancel,approve}` for the Phase 4 stateful multi-step agent
-reasoning and execution engine, and `agentforge memory {write,query,list,inspect,
-delete,stats}` for the Phase 8 memory & context management subsystem.
+"""CLI entry point: `agentforge version`, `agentforge healthcheck`,
+`agentforge ingest {list-sources,run,stats}` for the ingestion pipeline,
+`agentforge chunks {list-strategies,run,analyze}` for the chunking subsystem,
+`agentforge kb {index,query,benchmark}` for the retrieval infrastructure,
+`agentforge tools {list,inspect,run}` for the universal tool execution framework,
+`agentforge models {list,inspect,run,compare}` for the model inference gateway,
+`agentforge agent {run,run-workflow,status,events,resume,cancel,approve}` for the
+stateful multi-step agent reasoning and execution engine,
+`agentforge memory {write,query,list,inspect,delete,stats}` for the memory &
+context management subsystem, `agentforge otel-demo`/`agentforge scenarios` for
+the OTel Demo reference application and its fault-injection golden scenarios, and
+`agentforge evaluate`/`agentforge replay` for the evaluation harness.
 """
 
 from __future__ import annotations
@@ -533,8 +535,8 @@ async def _run_agent_task_streaming(
     budget_controller: BudgetController | None = None,
 ) -> ExecutionResult:
     """Runs a task via `agent_sdk.run_agent_task`, publishing every `ExecutionEvent`
-    to Redis (Phase 9) when `settings.redis_url` is configured — unchanged, silent
-    no-op otherwise.
+    to Redis (observability's event bus) when `settings.redis_url` is configured —
+    unchanged, silent no-op otherwise.
     """
 
     settings = get_settings()
@@ -637,9 +639,9 @@ def _cmd_agent_events(args: argparse.Namespace) -> int:
 
 
 def _cmd_agent_replay(args: argparse.Namespace) -> int:
-    """Reconstructs a task's timeline from the checkpointed event log alone (Phase
-    9) — the same data `agent events` prints as raw JSON, rendered as one line per
-    event in order.
+    """Reconstructs a task's timeline from the checkpointed event log alone (an
+    observability feature) — the same data `agent events` prints as raw JSON,
+    rendered as one line per event in order.
     """
     events = asyncio.run(agent_sdk.get_task_events(args.task_id))
     if not events:
@@ -708,8 +710,8 @@ def _add_agent_task_args(parser: argparse.ArgumentParser) -> None:
         dest="budget_policy",
         choices=BUDGET_POLICY_NAMES,
         default="none",
-        help="Phase 11 adaptive budget-aware execution policy; 'none' (default) "
-        "reproduces every strategy's pre-Phase-11 behavior unchanged",
+        help="adaptive budget-aware execution policy; 'none' (default) "
+        "reproduces every strategy's fixed-budget behavior unchanged",
     )
 
 
@@ -945,7 +947,8 @@ def _cmd_scenarios_restore(args: argparse.Namespace) -> int:
 
 
 async def _run_evaluate_run_scenarios(args: argparse.Namespace) -> list[dict[str, object]]:
-    """Scores one or all of Phase 5's golden scenarios (Phase 10) — real
+    """Scores one or all of the OTel Demo reference application's golden scenarios
+    (the evaluation harness) — real
     `AffectedServiceMatch`/`RootCauseKeywordMatch`/`Cost`/`Latency` metrics against a
     real investigation run, stored into `evaluation_runs` for regression tracking
     when `settings.database_url` is configured (skipped otherwise, same optional-
@@ -1028,7 +1031,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     health_parser.set_defaults(func=_cmd_healthcheck)
 
-    ingest_parser = subparsers.add_parser("ingest", help="data ingestion pipeline (Phase 1)")
+    ingest_parser = subparsers.add_parser("ingest", help="data ingestion pipeline")
     ingest_subparsers = ingest_parser.add_subparsers(dest="ingest_command", required=True)
 
     list_sources_parser = ingest_subparsers.add_parser(
@@ -1058,7 +1061,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stats_parser.set_defaults(func=_cmd_ingest_stats)
 
-    chunks_parser = subparsers.add_parser("chunks", help="document chunking subsystem (Phase 6)")
+    chunks_parser = subparsers.add_parser("chunks", help="document chunking subsystem")
     chunks_subparsers = chunks_parser.add_subparsers(dest="chunks_command", required=True)
 
     list_strategies_parser = chunks_subparsers.add_parser(
@@ -1088,7 +1091,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     chunks_analyze_parser.set_defaults(func=_cmd_chunks_analyze)
 
-    kb_parser = subparsers.add_parser("kb", help="retrieval knowledge base (Phase 7)")
+    kb_parser = subparsers.add_parser("kb", help="retrieval knowledge base")
     kb_subparsers = kb_parser.add_subparsers(dest="kb_command", required=True)
 
     kb_index_parser = kb_subparsers.add_parser(
@@ -1128,9 +1131,7 @@ def build_parser() -> argparse.ArgumentParser:
     kb_benchmark_parser.add_argument("--qdrant-path", default=None)
     kb_benchmark_parser.set_defaults(func=_cmd_kb_benchmark)
 
-    tools_parser = subparsers.add_parser(
-        "tools", help="universal tool execution framework (Phase 2)"
-    )
+    tools_parser = subparsers.add_parser("tools", help="universal tool execution framework")
     tools_subparsers = tools_parser.add_subparsers(dest="tools_command", required=True)
 
     tools_list_parser = tools_subparsers.add_parser("list", help="list every registered tool")
@@ -1152,7 +1153,7 @@ def build_parser() -> argparse.ArgumentParser:
     tools_run_parser.set_defaults(func=_cmd_tools_run)
 
     models_parser = subparsers.add_parser(
-        "models", help="provider-independent model inference gateway (Phase 3)"
+        "models", help="provider-independent model inference gateway"
     )
     models_subparsers = models_parser.add_subparsers(dest="models_command", required=True)
 
@@ -1203,7 +1204,7 @@ def build_parser() -> argparse.ArgumentParser:
     models_compare_parser.set_defaults(func=_cmd_models_compare)
 
     agent_parser = subparsers.add_parser(
-        "agent", help="stateful multi-step agent reasoning & execution engine (Phase 4)"
+        "agent", help="stateful multi-step agent reasoning & execution engine"
     )
     agent_subparsers = agent_parser.add_subparsers(dest="agent_command", required=True)
 
@@ -1252,7 +1253,7 @@ def build_parser() -> argparse.ArgumentParser:
     agent_events_parser.set_defaults(func=_cmd_agent_events)
 
     agent_replay_parser = agent_subparsers.add_parser(
-        "replay", help="reconstruct a task's timeline from its stored event log alone (Phase 9)"
+        "replay", help="reconstruct a task's timeline from its stored event log alone"
     )
     agent_replay_parser.add_argument("task_id")
     agent_replay_parser.set_defaults(func=_cmd_agent_replay)
@@ -1279,9 +1280,7 @@ def build_parser() -> argparse.ArgumentParser:
     agent_reject_parser.add_argument("task_id")
     agent_reject_parser.set_defaults(func=_cmd_agent_reject)
 
-    memory_parser = subparsers.add_parser(
-        "memory", help="memory & context management subsystem (Phase 8)"
-    )
+    memory_parser = subparsers.add_parser("memory", help="memory & context management subsystem")
     memory_subparsers = memory_parser.add_subparsers(dest="memory_command", required=True)
 
     memory_write_parser = memory_subparsers.add_parser("write", help="write one memory record")
@@ -1353,13 +1352,13 @@ def build_parser() -> argparse.ArgumentParser:
     memory_stats_parser.set_defaults(func=_cmd_memory_stats)
 
     otel_demo_parser = subparsers.add_parser(
-        "otel-demo", help="stand up / tear down the pinned OTel Demo (Phase 5)"
+        "otel-demo", help="stand up / tear down the pinned OTel Demo"
     )
     otel_demo_parser.add_argument("otel_demo_command", choices=("up", "down", "status"))
     otel_demo_parser.set_defaults(func=_cmd_otel_demo)
 
     scenarios_parser = subparsers.add_parser(
-        "scenarios", help="fault-injection golden scenarios against the OTel Demo (Phase 5)"
+        "scenarios", help="fault-injection golden scenarios against the OTel Demo"
     )
     scenarios_subparsers = scenarios_parser.add_subparsers(dest="scenarios_command", required=True)
 
@@ -1382,7 +1381,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     evaluate_parser = subparsers.add_parser(
         "evaluate",
-        help="score golden-scenario investigation runs for accuracy/cost/latency (Phase 10)",
+        help="score golden-scenario investigation runs for accuracy/cost/latency",
     )
     evaluate_subparsers = evaluate_parser.add_subparsers(dest="evaluate_command", required=True)
     evaluate_run_scenarios_parser = evaluate_subparsers.add_parser(

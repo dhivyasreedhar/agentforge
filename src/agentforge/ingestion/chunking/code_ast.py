@@ -6,9 +6,9 @@ separate chunks, all carrying the qualified symbol name as `heading_context`.
 Module-level code (imports, constants, a module docstring) between symbols is
 its own chunk too — nothing is dropped.
 
-"AST-aware... where supported": this is the one language this phase gives a
-real AST chunker. Every other ingested language falls back to
-`code_heuristic.HeuristicCodeChunker` — labeled as a heuristic, not AST, in
+"AST-aware... where supported": Python is the one language the chunking
+subsystem gives a real AST chunker. Every other ingested language falls back
+to `code_heuristic.HeuristicCodeChunker` — labeled as a heuristic, not AST, in
 its own module docstring. A genuinely multi-language AST chunker would mean
 tree-sitter, named as a deferred improvement in docs/CHUNKING_ANALYSIS.md, not
 built here.

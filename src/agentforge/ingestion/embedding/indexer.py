@@ -1,7 +1,7 @@
 """Batch, incremental embedding + Qdrant indexing.
 
 **Design note on what "incremental" means here, fixed after a real bug found
-while testing this phase**: the first version of this indexer skipped the
+while testing this indexer**: the first version of this indexer skipped the
 Qdrant *upsert* itself for any chunk the on-disk manifest already marked as
 unchanged. That's only correct if the manifest and the Qdrant store it refers
 to are always the same pair — point it at a *different* (or freshly recreated)
@@ -131,8 +131,8 @@ class Indexer:
             # content (duplicate content across documents, or a chunk that
             # legitimately repeats elsewhere) in the same batch must only
             # trigger one real embed call, not one per chunk — found as a
-            # real gap while testing this phase (the persisted cache alone
-            # only helps across *runs*, not within one batch's first pass).
+            # real gap while testing (the persisted cache alone only helps
+            # across *runs*, not within one batch's first pass).
             text_by_missing_hash: dict[str, str] = {}
             for i, h in enumerate(hashes):
                 if h not in cached and h not in text_by_missing_hash:

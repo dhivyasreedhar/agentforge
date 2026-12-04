@@ -1,6 +1,6 @@
 """`query_logs` against the real OTel Demo's OpenSearch instance (the demo's
 documented log backend — see `docs/DATA_SOURCES.md`, whose log-backend row was
-previously "not verified"; confirmed this phase from
+previously "not verified"; confirmed from
 `src/otel-collector/otelcol-config-observability.yml`'s `opensearch` exporter:
 `logs_index: otel-logs`, daily-dated as `otel-logs-yyyy-MM-dd`). Queries the
 `otel-logs-*` index pattern via OpenSearch's own read-only `_search` REST API —

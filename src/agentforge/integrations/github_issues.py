@@ -1,6 +1,7 @@
 """GitHub issue retrieval — list an owner/repo's issues, or fetch one by number —
-plus (Phase 5) `build_github_issue_create_tool`, the one write/approval-gated tool
-in this module, hardcoded to a single operator-authorized test repository.
+plus `build_github_issue_create_tool`, built for the OTel Demo reference
+application's GitHub-issue workflow, the one write/approval-gated tool in this
+module, hardcoded to a single operator-authorized test repository.
 """
 
 from __future__ import annotations
@@ -49,9 +50,10 @@ def build_github_issue_create_tool(
     — never an argument the model/caller can supply — so this tool can only ever
     target the one repository an operator explicitly authorized for test issues
     (see `docs/OTEL_DEMO.md`). Write-level and `requires_approval=True`: the
-    existing `ApprovalPolicy` mechanism (Phase 2) decides whether any given call
-    actually runs; `AutoDenyApprovalPolicy`, the default everywhere, means this
-    tool creates nothing without a human explicitly approving that one call.
+    tool execution framework's existing `ApprovalPolicy` mechanism decides whether
+    any given call actually runs; `AutoDenyApprovalPolicy`, the default everywhere,
+    means this tool creates nothing without a human explicitly approving that one
+    call.
     """
     owner, _, repo_name = repo.partition("/")
 

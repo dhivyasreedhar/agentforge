@@ -1,7 +1,7 @@
 """Concrete `EvaluationMetric` implementations (`core.protocols.EvaluationMetric`) —
-Phase 10's real scoring of an investigation run against a `GoldenScenario`'s ground
-truth. Every metric is deterministic — never LLM-judged, the same rule
-`models/comparison.py` already follows for model-comparison scoring.
+the evaluation harness's real scoring of an investigation run against a
+`GoldenScenario`'s ground truth. Every metric is deterministic — never LLM-judged,
+the same rule `models/comparison.py` already follows for model-comparison scoring.
 """
 
 from __future__ import annotations

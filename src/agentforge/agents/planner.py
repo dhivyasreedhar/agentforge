@@ -3,8 +3,8 @@ produce and revise a validated `ExecutionPlan` DAG. The model is told exactly wh
 real tools exist (from a `ToolCatalog`); a step naming any other tool, or any
 structurally invalid plan (a cycle, a dependency on a step that doesn't exist), is
 rejected as a `PlanningError` rather than silently accepted — the same
-anti-fabrication posture Phase 2's `$ref` grounding takes toward prior outputs,
-applied here to tool names. Malformed/unparseable model output (not a planning
+anti-fabrication posture the tool execution framework's `$ref` grounding takes
+toward prior outputs, applied here to tool names. Malformed/unparseable model output (not a planning
 defect, just a bad response) raises `StructuredOutputValidationError` instead, so
 the orchestrator's `ModelProviderError` retry policy — not `PlanningError`'s
 halt-and-don't-retry policy — applies to it.

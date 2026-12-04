@@ -2,8 +2,7 @@
 byte counts, a lightweight timestamp-format detection pass over a sample of
 lines); `TabularParser` handles the companion `.csv` files loghub ships
 (structured/template indices) via the stdlib `csv` module. Neither does log
-parsing/templating itself — that's analysis, which this phase explicitly
-excludes.
+parsing/templating itself — that's analysis, out of scope for these parsers.
 """
 
 from __future__ import annotations

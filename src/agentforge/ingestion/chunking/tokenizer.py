@@ -4,7 +4,7 @@ BPE vocabulary used by GPT-3.5/4), loaded from a **vendored local file**
 own `expected_hash` for this encoding) rather than via `tiktoken.get_encoding()`,
 which downloads the vocabulary from a CDN on first use.
 
-This matters beyond convenience: the Phase 4 requirement is a sample corpus that
+This matters beyond convenience: the requirement is a sample corpus that
 tests and CI can chunk "without depending on external network access." Token
 counting is called on every single chunk, so if it silently needed a network
 fetch, that requirement would be violated by the tokenizer, not just by the

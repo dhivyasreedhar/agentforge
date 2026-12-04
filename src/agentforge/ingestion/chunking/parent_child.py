@@ -8,7 +8,7 @@ what a retriever searches over; a parent is what gets returned for context.
 
 Scope: markdown/HTML (via `heading_aware`'s section boundaries) and Python
 source (via a focused `ast` walk here). Not extended to heuristic-boundary
-languages this phase — the real corpus's only non-Python code is one small
+languages here — the real corpus's only non-Python code is one small
 Ruby file, not a case where hierarchical retrieval pays for the complexity;
 `HeuristicCodeChunker`'s boundaries could be reused the same way later.
 """

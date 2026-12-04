@@ -1,7 +1,7 @@
 """A simple, configurable routing baseline: an ordered fallback chain of model_ids,
 tried in sequence until one succeeds. This is explicitly **not** the adaptive, learned
-router — that's Phase 12's research contribution (`docs/RESEARCH_PLAN.md`); this is
-the fixed-policy baseline it will eventually be compared against.
+router — that's adaptive budget-aware execution's research contribution
+(`docs/RESEARCH_PLAN.md`); this is the fixed-policy baseline it is compared against.
 """
 
 from __future__ import annotations

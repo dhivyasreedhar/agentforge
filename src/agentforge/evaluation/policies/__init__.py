@@ -1,8 +1,8 @@
-"""Real `core.protocols.BudgetController` implementations — Phase 11's research
-contribution. `fixed` holds the three static baselines (policy family 1 is
-`FixedExpensivePolicy`, the static frontier-model execution baseline), `heuristic`
-the rule-based adaptive policy (family 2), `learned` the calibrated routing policy
-trained on development traces (family 3, if enough data exists).
+"""Real `core.protocols.BudgetController` implementations — adaptive budget-aware
+execution's research contribution. `fixed` holds the three static baselines (policy
+family 1 is `FixedExpensivePolicy`, the static frontier-model execution baseline),
+`heuristic` the rule-based adaptive policy (family 2), `learned` the calibrated
+routing policy trained on development traces (family 3, if enough data exists).
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def build_budget_controller(
     `BUDGET_POLICY_NAMES`) to a real policy instance — shared by `cli.py` and the
     `/v1/agent-tasks` API route so the mapping exists in exactly one place.
     `"none"` (the default both callers use) returns `None`, reproducing every
-    strategy's pre-Phase-11 behavior unchanged.
+    strategy's fixed-budget behavior unchanged.
     """
 
     if policy_name == "none":

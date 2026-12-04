@@ -1,10 +1,10 @@
 """Parent-child document retrieval: searches over child chunks (small,
 topically precise — better match quality) but returns the parent chunk's
 full content for context (better for downstream generation), matching the
-Phase 4 chunking subsystem's `parent_child` strategy output.
+chunking subsystem's `parent_child` strategy output.
 
 Parent chunks aren't embedded/indexed separately — they're read directly out of
-the Phase 4 `parent_child` chunks.jsonl via `parent_chunk_id`, since they're
+the `parent_child` chunks.jsonl via `parent_chunk_id`, since they're
 already on disk and re-embedding them would be redundant work. The indexed
 collection is shared across sources, so this retriever is constructed with an
 explicit `source_name` (the caller always knows which source it's querying —

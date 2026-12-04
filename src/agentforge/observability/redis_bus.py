@@ -1,4 +1,4 @@
-"""Thin wrapper over `redis.asyncio` for fanning out `ExecutionEvent`s — Phase 9's
+"""Thin wrapper over `redis.asyncio` for fanning out `ExecutionEvent`s — observability's
 first real use of Redis in this project (previously only scaffolded in
 `docker-compose.yml`/`Settings.redis_url`, never actually imported). One pub/sub
 channel per `task_id` (`events:<task_id>`): a client subscribing before a task starts

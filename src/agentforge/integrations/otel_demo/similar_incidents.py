@@ -1,4 +1,4 @@
-"""`retrieve_similar_incidents` — a thin tool wrapper over Phase 8's
+"""`retrieve_similar_incidents` — a thin tool wrapper over the memory subsystem's
 `memory.episodic.EpisodicMemory.query_similar`, the same "wrap an existing real
 subsystem as a tool" pattern as `knowledge_retrieval` wraps the retrieval stack.
 Lets the planner/investigation agent explicitly pull up a relevant past

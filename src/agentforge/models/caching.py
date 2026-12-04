@@ -30,10 +30,10 @@ class ResponseCache(Protocol):
 
 
 class InMemoryResponseCache:
-    """Not shared across processes, not persisted — proportional to this phase, where
-    exactly one caller (the Gateway, in-process) exists. A real shared cache (Redis) is
-    future work once something needs cache hits to survive a process restart or be
-    shared across workers.
+    """Not shared across processes, not persisted — proportional to the one real
+    caller that exists today (the Gateway, in-process). A real shared cache (Redis)
+    is future work once something needs cache hits to survive a process restart or
+    be shared across workers.
     """
 
     def __init__(self) -> None:

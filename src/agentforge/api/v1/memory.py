@@ -1,4 +1,4 @@
-"""`/v1/memory` — read/delete over Phase 8's memory store. Thin wrappers over
+"""`/v1/memory` — read/delete over the memory subsystem's store. Thin wrappers over
 `memory.manager.MemoryManager` (`store.query`, `get`, `delete`), built per request
 via `memory.factory.build_memory_manager`, the same resource lifecycle every
 `agentforge memory *` CLI command already uses.

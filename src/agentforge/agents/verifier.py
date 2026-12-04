@@ -2,7 +2,7 @@
 actually satisfies the goal, returning `(sufficient, confidence, summary)` per the
 `Verifier` protocol. `summary` is a concise rationale a user or an event log can show
 directly; it is never raw chain-of-thought, matching every other decision-summary
-field this phase emits.
+field the agent engine emits.
 """
 
 from __future__ import annotations

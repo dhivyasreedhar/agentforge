@@ -2,8 +2,8 @@
 actually uses: track spend across all four dimensions (steps, tokens, dollars,
 seconds) and say which one, if any, is exhausted. The *adaptive* allocation decision
 (which model tier, how much budget per step, given estimated step value) is the
-Phase 11 research contribution and lives in a real `BudgetController` once that phase
-builds one; this module is deliberately not that.
+adaptive budget-aware execution research contribution, implemented as real
+`BudgetController`s in `evaluation.policies`; this module is deliberately not that.
 """
 
 from __future__ import annotations

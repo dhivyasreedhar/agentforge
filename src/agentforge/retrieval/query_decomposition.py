@@ -1,13 +1,13 @@
 """Query decomposition: splits a compound question into sub-questions, retrieves
 for each independently, and fuses the results via RRF.
 
-**Rule-based, not LLM-based** — this codebase has no `ModelProvider`
-implementation yet (that's a later phase's job), so decomposition here splits
+**Rule-based, not LLM-based** — this codebase had no `ModelProvider`
+implementation yet when this module was built, so decomposition here splits
 on coordinating conjunctions ("and", "or") and sentence-ending punctuation
 rather than genuinely understanding the question. This is a real, working
-implementation of a real technique, with a real, stated limitation: a later
-phase with an actual model can decompose far more capable question structures
-than "A and B" or "A? B?". Documented in docs/RETRIEVAL_ANALYSIS.md, not hidden.
+implementation of a real technique, with a real, stated limitation: a genuine
+model-driven decomposition could handle far more question structures than
+"A and B" or "A? B?". Documented in docs/RETRIEVAL_ANALYSIS.md, not hidden.
 """
 
 from __future__ import annotations

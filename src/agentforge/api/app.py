@@ -1,9 +1,7 @@
-"""The FastAPI application. Phase 0 scope: `GET /` and `GET /health` (unauthenticated
-— no caller existed yet). Phase 12 adds a versioned, API-key-authenticated `/v1/*`
-surface (see `api/auth.py`, `api/v1/*`) covering agent tasks, retrieval, data
-sources, memory, tools, benchmarks, evaluations, and models — built for the new
-Phase 12 dashboard. `/` and `/health` stay open, matching their pre-Phase-12
-behavior exactly.
+"""The FastAPI application. `GET /` and `GET /health` stay open and unauthenticated;
+a versioned, API-key-authenticated `/v1/*` surface (see `api/auth.py`, `api/v1/*`)
+covers agent tasks, retrieval, data sources, memory, tools, benchmarks,
+evaluations, and models — built for the observability dashboard.
 """
 
 from __future__ import annotations

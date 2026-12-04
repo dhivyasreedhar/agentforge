@@ -3,23 +3,24 @@ and ADR 0001 for why these are `typing.Protocol` (structural typing) rather than
 a new model provider, tool, or planner implementation never has to inherit from an
 AgentForge base class, only to match a shape.
 
-Most of these have no concrete implementation yet — defining the interface with no
-implementation is not a placeholder: a `Protocol` makes no claim about behavior, only
-about shape, so there is nothing here that could be mistaken for working
-functionality. `Tool` is implemented as of Phase 2 in `agentforge.tools`
-(`ToolRegistry`/`ToolExecutor` and the adapters under `agentforge.tools.adapters`) —
-`ToolCatalog`/`ToolExecutorProtocol` below are deliberately shaped to match those real
-classes exactly, so they satisfy these protocols with no adapter code and no import
-from `agentforge.agents` back into `agentforge.tools` (see ARCHITECTURE.md Section 3's
-"`agents` depends on protocols from `core`, never on `tools`'/`models`' concrete
-classes" rule, which `agentforge.agents` honors as of Phase 4). `ModelProvider` is
-implemented as of Phase 3 in `agentforge.models` (`ModelGateway` and the adapters under
-`agentforge.models.providers`); `Retriever` and `Reranker` are implemented as of
-Phase 7 in `agentforge.retrieval` (dense/sparse/hybrid/filtered/reranking/parent-child/
-query-decomposition/multi-hop); `CheckpointStore` is implemented as of Phase 4 in
-`agentforge.agents.checkpoint` (`InMemoryCheckpointStore`, `PostgresCheckpointStore`);
-`MemoryStore` is implemented as of Phase 8 in `agentforge.memory.store`
-(`InMemoryMemoryStore`, `PostgresMemoryStore`).
+Every protocol here has at least one real implementation (see each protocol's own
+docstring for exactly which class) — defining the interface ahead of the
+implementation was never a placeholder: a `Protocol` makes no claim about behavior,
+only about shape, so there was nothing here that could be mistaken for working
+functionality even before the real classes existed. `Tool` is implemented in
+`agentforge.tools` (`ToolRegistry`/`ToolExecutor` and the adapters under
+`agentforge.tools.adapters`) — `ToolCatalog`/`ToolExecutorProtocol` below are
+deliberately shaped to match those real classes exactly, so they satisfy these
+protocols with no adapter code and no import from `agentforge.agents` back into
+`agentforge.tools` (see ARCHITECTURE.md Section 3's "`agents` depends on protocols
+from `core`, never on `tools`'/`models`' concrete classes" rule, which
+`agentforge.agents` honors). `ModelProvider` is implemented in `agentforge.models`
+(`ModelGateway` and the adapters under `agentforge.models.providers`); `Retriever`
+and `Reranker` are implemented in `agentforge.retrieval`
+(dense/sparse/hybrid/filtered/reranking/parent-child/query-decomposition/multi-hop);
+`CheckpointStore` is implemented in `agentforge.agents.checkpoint`
+(`InMemoryCheckpointStore`, `PostgresCheckpointStore`); `MemoryStore` is implemented
+in `agentforge.memory.store` (`InMemoryMemoryStore`, `PostgresMemoryStore`).
 """
 
 from __future__ import annotations
@@ -58,11 +59,11 @@ from agentforge.core.models import (
 @runtime_checkable
 class ModelProvider(Protocol):
     """A frontier or open-weight model backend. Every `complete`/`stream` call must
-    return usage/cost/latency on the response — the Budget Controller (Phase 11's
-    research contribution) depends on this data existing for every call, not bolted
-    on later. Real implementations as of Phase 3: `agentforge.models.providers`
-    (OpenAI, Anthropic, local/OpenAI-compatible) and `agentforge.models.gateway.
-    ModelGateway` (itself a `ModelProvider`, composing one or more others).
+    return usage/cost/latency on the response — the Budget Controller (adaptive
+    budget-aware execution's research contribution) depends on this data existing
+    for every call, not bolted on later. Real implementations: `agentforge.models.
+    providers` (OpenAI, Anthropic, local/OpenAI-compatible) and `agentforge.models.
+    gateway.ModelGateway` (itself a `ModelProvider`, composing one or more others).
     """
 
     provider_name: str
@@ -146,7 +147,7 @@ class MemoryStore(Protocol):
     is layered on top in `agentforge.memory`, not part of this Protocol. `get`/
     `delete` take `tenant_id` and must return `None`/no-op on a tenant mismatch
     rather than relying on callers to filter correctly — tenant isolation is enforced
-    inside the store. Real implementations as of Phase 8: `agentforge.memory.store.
+    inside the store. Real implementations: `agentforge.memory.store.
     {InMemoryMemoryStore, PostgresMemoryStore}`.
     """
 
@@ -229,7 +230,7 @@ class Verifier(Protocol):
 class BudgetController(Protocol):
     """Allocates and tracks budget across an agent task's plan steps — the
     project's original research contribution (adaptive budget-aware execution,
-    docs/RESEARCH_PLAN.md), implemented for real as of Phase 11:
+    docs/RESEARCH_PLAN.md), implemented for real:
     `agentforge.evaluation.policies.{fixed.FixedCheapPolicy, fixed.
     FixedExpensivePolicy, fixed.FixedEvenSplitPolicy, heuristic.
     HeuristicAdaptivePolicy, learned.LearnedRoutingPolicy}`. The fixed-policy
@@ -238,13 +239,15 @@ class BudgetController(Protocol):
     independently of any `BudgetController` — this is what keeps hard budgets
     enforced regardless of what a routing decision below chooses.
 
-    `should_verify`/`should_stop` were added on arrival at Phase 11 — the original
-    Phase 0 sketch only had `allocate`/`record_spend`, which turned out to cover
-    only the per-step model-tier/retrieval-depth decision, not the two run-level
-    decisions ("is another verification pass worth its cost," "should execution
-    stop before the plan's remaining steps run") the research design also needs.
-    Growing a Phase 0 Protocol sketch on arrival at its real implementing phase has
-    precedent (`MemoryStore` in Phase 8, `CheckpointStore` in Phase 4).
+    `should_verify`/`should_stop` were added once adaptive budget-aware execution
+    was actually implemented — the original design sketch only had
+    `allocate`/`record_spend`, which turned out to cover only the per-step
+    model-tier/retrieval-depth decision, not the two run-level decisions ("is
+    another verification pass worth its cost," "should execution stop before the
+    plan's remaining steps run") the research design also needs. Growing a
+    design-sketch Protocol on arrival at its real implementation has precedent
+    (`MemoryStore` for the memory subsystem, `CheckpointStore` for the agent
+    engine).
     """
 
     async def allocate(self, task: AgentTask, state: AgentState, step: PlanStep) -> StepBudget:
@@ -277,7 +280,7 @@ class BudgetController(Protocol):
 @runtime_checkable
 class EvaluationMetric(Protocol):
     """Scores a completed agent task's result against a golden scenario's ground
-    truth. Real implementations (Phase 10): `agentforge.evaluation.metrics.
+    truth. Real implementations: `agentforge.evaluation.metrics.
     {AffectedServiceMatch, RootCauseKeywordMatch, Cost, Latency}`.
     """
 

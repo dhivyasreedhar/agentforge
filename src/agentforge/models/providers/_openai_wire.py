@@ -161,9 +161,9 @@ def parse_stream_chunk(data: dict[str, Any]) -> CompletionChunk | None:
     """Text and finish_reason/usage deltas only — a real local server was verified to
     stream tool-call *arguments* as raw string fragments across many chunks, not one
     JSON object per chunk, so accumulating a `ModelToolCall` mid-stream would require
-    fragile partial-JSON parsing. Not implemented this phase: a streamed response that
-    requested tool calls will report them (fully formed) in the final non-streaming
-    `complete()` call instead; `tool_call_deltas` stays empty from this parser.
+    fragile partial-JSON parsing. Not implemented: a streamed response that requested
+    tool calls will report them (fully formed) in the final non-streaming `complete()`
+    call instead; `tool_call_deltas` stays empty from this parser.
     """
 
     choices = data.get("choices") or []

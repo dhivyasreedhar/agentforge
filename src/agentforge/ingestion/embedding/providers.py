@@ -71,8 +71,9 @@ def _dense_model_dim(model_name: str) -> int:
 class LocalDenseEmbeddingProvider:
     """Local open-weight dense embeddings via `fastembed` (ONNX runtime, no
     network after the model is cached locally — see docs/RETRIEVAL_ANALYSIS.md
-    for why these model files aren't vendored into the repo the way Phase 4's
-    tokenizer was: they're 100MB+, crossing into "large dataset" territory).
+    for why these model files aren't vendored into the repo the way the
+    chunking subsystem's tokenizer is: they're 100MB+, crossing into "large
+    dataset" territory).
     """
 
     def __init__(self, model_name: str = DEFAULT_DENSE_MODEL) -> None:

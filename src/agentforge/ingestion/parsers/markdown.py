@@ -1,7 +1,7 @@
 """Markdown parser: extracts YAML frontmatter (if any) and a title, keeps the
-body as-is (no markdown-to-plaintext rendering — that's a real dependency this
-phase doesn't need; the markdown source itself is perfectly usable content for
-every later phase that reads it).
+body as-is (no markdown-to-plaintext rendering — that's a real dependency the
+ingestion pipeline doesn't need; the markdown source itself is perfectly
+usable content for every later subsystem that reads it).
 """
 
 from __future__ import annotations

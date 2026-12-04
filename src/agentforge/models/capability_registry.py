@@ -43,15 +43,16 @@ class ModelCapabilityRegistry:
         return list(self._routes.values())
 
     def list_tiers(self) -> dict[str, str]:
-        """Phase 12: the `/v1/models` route's read-only view of the tier→model_id
-        map, for the dashboard's model-tier/pricing table.
+        """The `/v1/models` route's read-only view of the tier→model_id map, for
+        the dashboard's model-tier/pricing table.
         """
         return dict(self._tiers)
 
     def tier_model_id(self, tier: str) -> str:
-        """Resolves a Phase 11 model-tier name (`"cheap"`/`"mid"`/`"capable"`) to a
-        real `model_id`. Only `evaluation.policies.BudgetController` implementations
-        call this — `agents` never does (see `ARCHITECTURE.md` Section 3).
+        """Resolves a model-tier name (`"cheap"`/`"mid"`/`"capable"`) to a real
+        `model_id`. Only `evaluation.policies.BudgetController` implementations
+        (the adaptive budget-aware execution policies) call this — `agents` never
+        does (see `ARCHITECTURE.md` Section 3).
         """
         model_id = self._tiers.get(tier)
         if model_id is None:
