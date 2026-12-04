@@ -11,6 +11,8 @@ the one behavior this module exists to guarantee.
 
 from __future__ import annotations
 
+import secrets
+
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -25,5 +27,10 @@ def require_api_key(
 ) -> None:
     if settings.api_auth_token is None:
         raise HTTPException(status_code=503, detail="API auth is not configured")
-    if credentials is None or credentials.credentials != settings.api_auth_token.get_secret_value():
+    # Constant-time compare — a plain `!=` leaks timing information proportional
+    # to the matching prefix length, letting a network attacker recover the
+    # token byte-by-byte.
+    if credentials is None or not secrets.compare_digest(
+        credentials.credentials, settings.api_auth_token.get_secret_value()
+    ):
         raise HTTPException(status_code=401, detail="invalid or missing API credentials")

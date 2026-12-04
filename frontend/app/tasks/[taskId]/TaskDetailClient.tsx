@@ -114,6 +114,7 @@ export function TaskDetailClient({ taskId }: { taskId: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const unsubscribeRef = useRef<(() => void) | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -142,8 +143,22 @@ export function TaskDetailClient({ taskId }: { taskId: string }) {
       },
       (message) => setStreamError(message),
     );
+    unsubscribeRef.current = unsubscribe;
     return unsubscribe;
   }, [taskId, load]);
+
+  // Once the task reaches a terminal status, nothing will ever publish another
+  // event for it — close the live connection instead of leaving it open (server
+  // and client both) for as long as this page stays mounted.
+  useEffect(() => {
+    if (!state) return;
+    const terminal = !(
+      state.status === "running" ||
+      state.status === "awaiting_approval" ||
+      state.status === "pending"
+    );
+    if (terminal) unsubscribeRef.current?.();
+  }, [state]);
 
   useEffect(() => {
     if (!streamError) return;

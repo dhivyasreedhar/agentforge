@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 
 import redis.asyncio as redis
+from redis.asyncio.client import PubSub
 
 from agentforge.core.models import ExecutionEvent
 
@@ -34,9 +35,18 @@ class RedisEventBus:
     async def publish(self, event: ExecutionEvent) -> None:
         await self._client.publish(_channel(event.task_id), event.model_dump_json())
 
-    async def subscribe(self, task_id: str) -> AsyncIterator[ExecutionEvent]:
+    async def open_subscription(self, task_id: str) -> PubSub:
+        """Subscribes and waits for Redis to confirm it before returning, so a
+        caller that then reads a durable backfill (e.g. the SSE route) is
+        guaranteed not to miss anything published in between — splitting this
+        out of `subscribe` is what makes that ordering possible; `subscribe`
+        itself still does both steps together for callers that don't need it.
+        """
         pubsub = self._client.pubsub()
         await pubsub.subscribe(_channel(task_id))
+        return pubsub
+
+    async def listen(self, pubsub: PubSub, task_id: str) -> AsyncIterator[ExecutionEvent]:
         try:
             async for message in pubsub.listen():
                 if message["type"] != "message":
@@ -45,6 +55,11 @@ class RedisEventBus:
         finally:
             await pubsub.unsubscribe(_channel(task_id))
             await pubsub.aclose()  # type: ignore[no-untyped-call]
+
+    async def subscribe(self, task_id: str) -> AsyncIterator[ExecutionEvent]:
+        pubsub = await self.open_subscription(task_id)
+        async for event in self.listen(pubsub, task_id):
+            yield event
 
     async def aclose(self) -> None:
         await self._client.aclose()

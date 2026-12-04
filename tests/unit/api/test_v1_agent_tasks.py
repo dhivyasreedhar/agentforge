@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+
 import pytest
 from fastapi.testclient import TestClient
 
 from agentforge.api.app import create_app
 from agentforge.core.errors import PersistenceError
-from agentforge.core.models import AgentState
+from agentforge.core.models import AgentState, ExecutionEvent
 from tests.unit.api._builders import AUTH_HEADERS, agent_state, override_settings
 
 
@@ -113,3 +116,68 @@ def test_reject_agent_task_step(client: TestClient, monkeypatch: pytest.MonkeyPa
 
 def test_agent_task_routes_require_auth(client: TestClient) -> None:
     assert client.get("/v1/agent-tasks/t1").status_code == 401
+
+
+def _event(event_id: str) -> ExecutionEvent:
+    return ExecutionEvent(
+        event_id=event_id,
+        task_id="t1",
+        event_type="step_started",
+        occurred_at=datetime.now(UTC),
+        summary="x",
+    )
+
+
+def test_stream_agent_task_events_subscribes_before_reading_backfill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression test for a real race: the route used to read backfill, then
+    subscribe to live events — anything published in that gap was silently lost
+    (Redis pub/sub has no replay). The subscription must now be confirmed before
+    backfill is even read, and an event present in both must not be duplicated.
+    """
+    call_order: list[str] = []
+
+    async def fake_get_task_status(task_id: str, **kwargs: object) -> AgentState | None:
+        return agent_state(task_id)
+
+    async def fake_get_task_events(task_id: str, **kwargs: object) -> list[ExecutionEvent]:
+        call_order.append("backfill")
+        return [_event("e1")]
+
+    class _FakeBus:
+        def __init__(self, url: str) -> None:
+            pass
+
+        async def open_subscription(self, task_id: str) -> object:
+            call_order.append("subscribed")
+            return object()
+
+        async def listen(self, pubsub: object, task_id: str) -> AsyncIterator[ExecutionEvent]:
+            for event in (_event("e1"), _event("e2")):  # e1 duplicates the backfill event
+                yield event
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "agentforge.api.v1.agent_tasks.agent_sdk.get_task_status", fake_get_task_status
+    )
+    monkeypatch.setattr(
+        "agentforge.api.v1.agent_tasks.agent_sdk.get_task_events", fake_get_task_events
+    )
+    monkeypatch.setattr("agentforge.api.v1.agent_tasks.RedisEventBus", _FakeBus)
+
+    app = create_app()
+    override_settings(app, redis_url="redis://fake:6379/0")
+    local_client = TestClient(app)
+
+    with local_client.stream(
+        "GET", "/v1/agent-tasks/t1/events/stream", headers=AUTH_HEADERS
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    assert call_order == ["subscribed", "backfill"]
+    assert body.count('"event_id":"e1"') == 1
+    assert '"event_id":"e2"' in body

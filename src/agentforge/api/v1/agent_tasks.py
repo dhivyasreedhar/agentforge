@@ -232,14 +232,22 @@ async def stream_agent_task_events(
     if settings.redis_url is None:
         raise HTTPException(status_code=503, detail="live streaming requires REDIS_URL")
 
-    backfill = await agent_sdk.get_task_events(task_id, settings=settings)
     bus = RedisEventBus(str(settings.redis_url))
+    # Subscribe (and wait for Redis to confirm it) before reading the durable
+    # backfill, so an event published in the gap between the two is still
+    # captured live instead of silently lost — subscribing only after the
+    # backfill read (the original order) left exactly that gap open.
+    pubsub = await bus.open_subscription(task_id)
+    backfill = await agent_sdk.get_task_events(task_id, settings=settings)
+    seen_ids = {event.event_id for event in backfill}
 
     async def event_source() -> AsyncIterator[str]:
         try:
             for event in backfill:
                 yield f"data: {event.model_dump_json()}\n\n"
-            async for event in bus.subscribe(task_id):
+            async for event in bus.listen(pubsub, task_id):
+                if event.event_id in seen_ids:
+                    continue
                 yield f"data: {event.model_dump_json()}\n\n"
         finally:
             await bus.aclose()
