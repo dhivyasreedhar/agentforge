@@ -5,12 +5,13 @@ Status: adaptive budget-aware execution's implementation is done (see
 implementation existed, specifically so the real empirical comparison, once run,
 executes a plan laid down in advance rather than retrofitting a story onto whatever
 numbers come out. No number in this document is a result — every number-shaped thing
-here is a placeholder for "to be measured," explicitly marked as such. A small,
-explicitly preliminary real run (2 of the 5 policies below, 1 repetition per
-scenario) has since happened — see `docs/RESEARCH_RESULTS.md` — but the full
-planned sweep (all 5 policies × repetitions × ablations, `scripts/
-run_research_experiments.py --execute`) has not; honesty commitment 4 below still
-applies in full to the preliminary numbers.
+here is a placeholder for "to be measured," explicitly marked as such. The full
+planned sweep (all 5 policies × 3 repetitions × the 4 ablations, `scripts/
+run_research_experiments.py --execute`) has since run — three full times, in fact,
+the first two surfacing real engine bugs along the way — see
+`docs/RESEARCH_RESULTS.md` for the real numbers, the reproducibility across sweeps,
+and the honesty-commitment caveats (n=15/policy, `learned`'s below-minimum training
+set) that still apply in full.
 
 ## Problem statement
 

@@ -18,12 +18,34 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+from pydantic import BaseModel
 
 from agentforge.core.models import ToolDefinition, ToolPermission
 from agentforge.tools.adapters.python_function import build_python_function_tool
 from agentforge.tools.registry import ToolHandler
 
 _API_BASE = "/jaeger/ui/api"
+
+
+class SearchTracesOutput(BaseModel):
+    """Real top-level shape of `search_traces`'s output — declared so the planner
+    can see the real key (`traces`, plural) and build a correct `$ref` path into
+    it instead of guessing (a real, observed failure was the model guessing
+    `data` — Jaeger's own raw envelope key — instead of this tool's actual
+    `traces` key). Each trace's own fields (e.g. its real id is `traceID`,
+    Jaeger's camelCase convention) are left as `dict[str, Any]`, not modeled
+    field-by-field — that's Jaeger's own large, variable schema, not this tool's.
+    """
+
+    traces: list[dict[str, Any]]
+
+
+class GetTraceOutput(BaseModel):
+    """Real top-level shape of `get_trace`'s output — the key is singular
+    (`trace`), not `traces` like `search_traces`; `None` when the id wasn't found.
+    """
+
+    trace: dict[str, Any] | None
 
 
 def _permission(client: httpx.AsyncClient) -> ToolPermission:
@@ -53,6 +75,7 @@ def build_search_traces_tool(client: httpx.AsyncClient) -> tuple[ToolDefinition,
         name="search_traces",
         description="Search Jaeger traces for a service, optionally filtered by operation.",
         permission=_permission(client),
+        output_model=SearchTracesOutput,
         timeout_seconds=15.0,
         tags=["otel_demo", "traces"],
     )
@@ -70,6 +93,7 @@ def build_get_trace_tool(client: httpx.AsyncClient) -> tuple[ToolDefinition, Too
         name="get_trace",
         description="Fetch one Jaeger trace by its trace ID.",
         permission=_permission(client),
+        output_model=GetTraceOutput,
         idempotent=True,
         timeout_seconds=15.0,
         tags=["otel_demo", "traces"],

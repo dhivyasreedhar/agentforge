@@ -10,12 +10,21 @@ import time
 from typing import Any
 
 import httpx
+from pydantic import BaseModel
 
 from agentforge.core.models import ToolDefinition, ToolPermission
 from agentforge.tools.adapters.python_function import build_python_function_tool
 from agentforge.tools.registry import ToolHandler
 
 _API_BASE = "/jaeger/ui/api"
+
+
+class ServiceDependenciesOutput(BaseModel):
+    """Real top-level shape of `get_service_dependencies`'s output, declared so
+    the planner can build a correct `$ref` path into it instead of guessing.
+    """
+
+    dependencies: list[dict[str, Any]]
 
 
 def build_service_dependencies_tool(
@@ -43,6 +52,7 @@ def build_service_dependencies_tool(
         permission=ToolPermission(
             level="read_only", network_access="allow_list", allowed_hosts=[host] if host else []
         ),
+        output_model=ServiceDependenciesOutput,
         timeout_seconds=15.0,
         tags=["otel_demo", "traces", "dependencies"],
     )

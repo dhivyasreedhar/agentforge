@@ -59,6 +59,24 @@ def _tool_signature(definition: ToolDefinition) -> str:
     return "(" + ", ".join(parts) + ")"
 
 
+def _output_shape_hint(definition: ToolDefinition) -> str:
+    """Renders a tool's real output shape from its `output_schema`, when
+    declared, so a `$ref` into an earlier step's output can name the real
+    top-level key instead of guessing one (a real, observed failure: the model
+    guessing `data` for `search_traces`'s actual `traces` key, or `trace` for
+    `get_trace`'s — adjacent tools returning Jaeger data under different keys).
+    Tools with no declared `output_schema` render nothing; this is a secondary
+    hint, not a hard requirement to use the $ref mechanism correctly.
+    """
+    if definition.output_schema is None:
+        return ""
+    properties = definition.output_schema.get("properties", {})
+    if not properties:
+        return ""
+    parts = [f"{name}: {_schema_type_hint(spec)}" for name, spec in properties.items()]
+    return " -> {" + ", ".join(parts) + "}"
+
+
 def _failure_reason(step: PlanStep, step_results: dict[str, dict[str, Any]]) -> str:
     """The real reason a failed step failed, when recorded (see `plan_and_execute
     ._run_step`) — so a replan is told *why* a step failed, not just *that* it did.
@@ -111,7 +129,24 @@ _SYSTEM_PROMPT = (
     "you to finish by calling a specific tool (e.g. a report-generation tool), that "
     "final step must be a `tool_call` naming exactly that tool, not a `model_call`; "
     "only use a `model_call` for the final step when the goal just asks for a "
-    "synthesized free-text answer."
+    "synthesized free-text answer. You write every step's `tool_arguments` now, "
+    "before any step has actually run — so when a value (e.g. a trace ID, a "
+    "service name found by an earlier search) only exists in an earlier step's "
+    "real output, you cannot know it yet and must not guess or write a "
+    "placeholder like '<UNKNOWN>'. Instead set that argument to "
+    '{"$ref": "step:<step_id>.output.<dotted path into that step\'s result, '
+    'array indices as plain numbers>"} — it is resolved to the real '
+    "value once <step_id> actually runs — and add <step_id> to this step's "
+    "`depends_on`. Only use a literal value you already know for certain (from "
+    "the goal or the evidence already gathered). A tool's listed output shape "
+    "(after `->`, when shown) is the real top-level shape of its result — use "
+    "its real key names, never a plausible-sounding guess. A search tool (e.g. "
+    "search_traces) may legitimately find nothing, so a `$ref` indexing into a "
+    "specific array position of its result (e.g. `.traces.0...`) is not "
+    "guaranteed to resolve — prefer `$ref`-ing the whole array (no trailing "
+    "index) into a `model_call` step that reasons over however many results "
+    "there actually were, rather than a `tool_call` step that requires one "
+    "specific index to exist."
 )
 
 
@@ -150,7 +185,10 @@ class StructuredPlanner:
         definitions = self._tool_catalog.list_definitions()
         known_tool_names = {definition.name for definition in definitions}
         tools_block = (
-            "\n".join(f"- {d.name}{_tool_signature(d)}: {d.description}" for d in definitions)
+            "\n".join(
+                f"- {d.name}{_tool_signature(d)}{_output_shape_hint(d)}: {d.description}"
+                for d in definitions
+            )
             or "(no tools available)"
         )
         evidence_block = (

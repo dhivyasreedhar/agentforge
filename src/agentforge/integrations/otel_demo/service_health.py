@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+from pydantic import BaseModel
 
 from agentforge.core.models import ToolDefinition, ToolPermission
 from agentforge.tools.adapters.python_function import build_python_function_tool
@@ -21,6 +22,17 @@ from agentforge.tools.registry import ToolHandler
 
 _CALLS_METRIC = "traces_span_metrics_calls_total"
 _DURATION_METRIC = "traces_span_metrics_duration_milliseconds"
+
+
+class ServiceHealthOutput(BaseModel):
+    """Real top-level shape of `get_service_health`'s output, declared so the
+    planner can build a correct `$ref` path into it instead of guessing.
+    """
+
+    service: str
+    request_rate: list[dict[str, Any]]
+    error_rate: list[dict[str, Any]]
+    p95_latency_ms: list[dict[str, Any]]
 
 
 async def _instant_query(client: httpx.AsyncClient, promql: str) -> list[dict[str, Any]]:
@@ -64,6 +76,7 @@ def build_service_health_tool(client: httpx.AsyncClient) -> tuple[ToolDefinition
         permission=ToolPermission(
             level="read_only", network_access="allow_list", allowed_hosts=[host] if host else []
         ),
+        output_model=ServiceHealthOutput,
         timeout_seconds=15.0,
         tags=["otel_demo", "metrics", "health"],
     )

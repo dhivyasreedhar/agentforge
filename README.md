@@ -4,26 +4,33 @@ A model-agnostic framework for building, running, and evaluating autonomous LLM
 agents, whose original research contribution is **adaptive, budget-aware agent
 execution** — reference-tested via autonomous engineering-incident investigation
 against the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo).
-**Result** (small preliminary real run, see table below): the adaptive policy beat
-the always-expensive fixed baseline on accuracy, cost, *and* latency.
+**Result** (full real sweep, see table below): every fixed-budget baseline
+scored 0% accuracy in all 45 real runs across 3 full sweeps; the adaptive
+policies scored real, positive accuracy every time, at $0 cost and 0% budget
+violations.
 **Demo**: `make compose-up && make run && make run-frontend`, then open
 `localhost:3000` (see the [Dashboard](#dashboard) section).
 **Run it**: `uv sync && cp .env.example .env` — everything else is linked from the
 [Documentation](#documentation) list at the bottom.
 
-## Adaptive budget-aware execution: preliminary real result
+## Adaptive budget-aware execution: real result
 
-| Policy | Completed (produced a report) | Accuracy (affected service matched) | Avg. cost/run | Avg. latency |
+| Policy | Accuracy (affected service matched) | Avg. cost/run | Avg. latency | Budget-violation rate |
 |---|---|---|---|---|
-| `fixed-expensive` (always capable tier, deepest retrieval) | 0/5 | 0/5 | $0.0239 | 26.7s |
-| `heuristic` (adaptive) | 4/5 | 2/5 | $0.0000 | 22.8s |
+| `fixed-cheap` | 0.000 | $0.0000 | 26.4s | 40.0% |
+| `fixed-even` | 0.000 | $0.0326 | 67.1s | 46.7% |
+| `fixed-expensive` (always capable tier, deepest retrieval) | 0.000 | $0.1131 | 22.8s | 40.0% |
+| `heuristic` (adaptive) | **0.533** | $0.0000 | 13.7s | **0.0%** |
+| `learned` | **0.333** | $0.0000 | 10.5s | **0.0%** |
 
-5 golden scenarios, 1 repetition each, real billed Anthropic calls — **small and
-explicitly preliminary**, not the full planned sweep (see
-`docs/RESEARCH_RESULTS.md` for the real numbers' full context, the 7 real bugs
-found and fixed to get this far, and what this does/doesn't show;
-`docs/RESEARCH_PLAN.md` for the experimental design and binding honesty
-commitments).
+5 golden scenarios × 3 repetitions (n=15/policy), real billed Anthropic calls —
+run three full times; **every fixed baseline scored exactly 0% accuracy in all
+45 real runs across all three sweeps**, while the adaptive policies scored
+real, positive accuracy every time. See `docs/RESEARCH_RESULTS.md` for the
+full numbers across all three sweeps, the 10 real bugs found and fixed to get
+here, and what still remains open; `docs/RESEARCH_PLAN.md` for the
+experimental design and binding honesty commitments (this is still n=15/policy,
+not a large-sample claim).
 
 **Status**: every subsystem below is implemented, tested, and verified live
 against real infrastructure — see `docs/ROADMAP.md` for build order and current
@@ -327,9 +334,8 @@ uv run python scripts/analyze_research_experiments.py experiments/<run_id>/raw_r
 ```
 
 Full experimental design, evaluation-set composition, and honesty commitments in
-`docs/RESEARCH_PLAN.md`; a small preliminary real result (see the top of this
-README) and the full sweep's real results, once it actually runs, in
-`docs/RESEARCH_RESULTS.md`.
+`docs/RESEARCH_PLAN.md`; the full sweep's real results (see the top of this
+README for the headline table) in `docs/RESEARCH_RESULTS.md`.
 
 ## API
 
@@ -471,8 +477,9 @@ yet" stage this note used to describe.
   results
 - `docs/OBSERVABILITY.md` — real Redis pub/sub event streaming, the SSE
   endpoint, and run replay, with live-verified results and known limitations
-- `docs/RESEARCH_RESULTS.md` — adaptive budget-aware execution's real
-  results: a small preliminary run so far, the full sweep once it actually runs
+- `docs/RESEARCH_RESULTS.md` — adaptive budget-aware execution's real results:
+  the full sweep, run three times, plus the real bugs found and fixed getting
+  there
   (see `docs/RESEARCH_PLAN.md`'s honesty commitments)
 - `docs/adr/` — architecture decision records
 - `docs/progress-log.md` — dated, append-only record of what's actually been done

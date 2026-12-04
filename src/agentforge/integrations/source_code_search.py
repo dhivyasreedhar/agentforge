@@ -13,10 +13,29 @@ import re
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
 from agentforge.core.config import Settings
 from agentforge.core.models import ToolDefinition, ToolPermission
 from agentforge.tools.adapters.python_function import build_python_function_tool
 from agentforge.tools.registry import ToolHandler
+
+
+class SourceMatch(BaseModel):
+    path: str
+    line: int
+    text: str
+
+
+class SourceCodeSearchOutput(BaseModel):
+    """Real top-level shape shared by `source_code_search` and
+    `search_source_code`'s output (both built from `_search_tree` below),
+    declared so the planner can build a correct `$ref` path into it instead of
+    guessing.
+    """
+
+    matches: list[SourceMatch]
+    truncated: bool
 
 
 def _search_tree(root: Path, pattern: str, regex: bool, max_results: int) -> dict[str, Any]:
@@ -65,6 +84,7 @@ def build_source_code_search_tool(settings: Settings) -> tuple[ToolDefinition, T
             "data/raw/<source>/, sandboxed to the data directory."
         ),
         permission=ToolPermission(level="read_only"),
+        output_model=SourceCodeSearchOutput,
         timeout_seconds=15.0,
         tags=["search", "source_code"],
     )
@@ -90,6 +110,7 @@ def build_search_source_code_tool(otel_demo_root: Path) -> tuple[ToolDefinition,
             "Deterministic substring/regex search over the OTel Demo's own pinned source checkout."
         ),
         permission=ToolPermission(level="read_only"),
+        output_model=SourceCodeSearchOutput,
         timeout_seconds=15.0,
         tags=["otel_demo", "search", "source_code"],
     )

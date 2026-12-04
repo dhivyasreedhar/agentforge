@@ -55,9 +55,16 @@ def build_generate_incident_report_tool(
         name="generate_incident_report",
         description=(
             "Produce the final evidence-backed root-cause report for this investigation. "
-            "Rejected if observations or affected_services is empty."
+            "All of symptoms, affected_services, observations, confidence, and "
+            "recommended_remediation are required — never omit one. symptoms: the "
+            "user-observed symptom(s) being investigated (often just restating the "
+            "goal's own symptom text). affected_services: the real service name(s) "
+            "your evidence points to. observations: each a concrete finding citing "
+            "the tool result it came from. Rejected if observations or "
+            "affected_services is empty."
         ),
         permission=ToolPermission(level="read_only"),
+        output_model=IncidentReport,
         timeout_seconds=5.0,
         tags=["otel_demo", "report"],
     )

@@ -13,12 +13,21 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+from pydantic import BaseModel
 
 from agentforge.core.models import ToolDefinition, ToolPermission
 from agentforge.tools.adapters.python_function import build_python_function_tool
 from agentforge.tools.registry import ToolHandler
 
 _INDEX_PATTERN = "otel-logs-*"
+
+
+class QueryLogsOutput(BaseModel):
+    """Real top-level shape of `query_logs`'s output, declared so the planner can
+    build a correct `$ref` path into it (key is `matches`) instead of guessing.
+    """
+
+    matches: list[dict[str, Any]]
 
 
 def build_query_logs_tool(client: httpx.AsyncClient) -> tuple[ToolDefinition, ToolHandler]:
@@ -48,6 +57,7 @@ def build_query_logs_tool(client: httpx.AsyncClient) -> tuple[ToolDefinition, To
         permission=ToolPermission(
             level="read_only", network_access="allow_list", allowed_hosts=[host] if host else []
         ),
+        output_model=QueryLogsOutput,
         timeout_seconds=15.0,
         tags=["otel_demo", "logs"],
     )

@@ -12,10 +12,21 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+from pydantic import BaseModel
 
 from agentforge.core.models import ToolDefinition, ToolPermission
 from agentforge.tools.adapters.python_function import build_python_function_tool
 from agentforge.tools.registry import ToolHandler
+
+
+class QueryMetricsOutput(BaseModel):
+    """Real top-level shape of `query_metrics`'s output, declared so the planner
+    can build a correct `$ref` path into it (the result list is under `result`,
+    Prometheus's own key) instead of guessing.
+    """
+
+    status: str | None
+    result: list[dict[str, Any]]
 
 
 def build_query_metrics_tool(client: httpx.AsyncClient) -> tuple[ToolDefinition, ToolHandler]:
@@ -51,6 +62,7 @@ def build_query_metrics_tool(client: httpx.AsyncClient) -> tuple[ToolDefinition,
         permission=ToolPermission(
             level="read_only", network_access="allow_list", allowed_hosts=[host] if host else []
         ),
+        output_model=QueryMetricsOutput,
         timeout_seconds=15.0,
         tags=["otel_demo", "metrics"],
     )

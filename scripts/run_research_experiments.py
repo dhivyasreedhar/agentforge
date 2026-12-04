@@ -4,13 +4,18 @@
 `HeuristicAdaptivePolicy` (one decision disabled at a time) on the held-out test
 split only (`scenarios.dev_test_split.TEST_SCENARIO_IDS`).
 
-**Real-cost warning**: once a run's `BudgetController` resolves a step to the `mid`
-or `capable` model tier (`configs/models/registry.yaml`'s `tiers:` section —
-currently `claude-haiku-5-5`/`claude-opus-5-5`), that step makes a real, billed
-Anthropic API call. `FixedExpensivePolicy` and `HeuristicAdaptivePolicy` (whenever it
-escalates) do this routinely. By default this script only prints the planned run
-count and a rough cost estimate (`--dry-run`, the default) — it makes no real calls
-unless `--execute` is passed explicitly, after you've reviewed that estimate.
+**Real-cost warning**: the primary investigation call itself now runs on
+`claude-haiku-5-5` (not the local `llama3.2:3b` tier) — switched after
+`docs/RESEARCH_RESULTS.md`'s small preliminary run found `llama3.2:3b` failed the
+planner's very first step on 10/10 runs, a real, billed-cost-wasting bug, not a
+tuning choice. On top of that, once a run's `BudgetController` resolves a step to
+the `mid` or `capable` model tier (`configs/models/registry.yaml`'s `tiers:`
+section — currently `claude-haiku-5-5`/`claude-opus-5-5`), that step makes a
+further real, billed Anthropic API call. `FixedExpensivePolicy` and
+`HeuristicAdaptivePolicy` (whenever it escalates) do this routinely. By default
+this script only prints the planned run count and a rough cost estimate
+(`--dry-run`, the default) — it makes no real calls unless `--execute` is passed
+explicitly, after you've reviewed that estimate.
 
 Learned-policy training-data note: `LearnedRoutingPolicy.allocate`'s training
 examples are collected by *actually running* the three dev-split scenarios once each
@@ -189,7 +194,7 @@ def _make_investigate(
 ) -> Callable[[GoldenScenario], Awaitable[dict[str, Any]]]:
     async def investigate(s: GoldenScenario) -> dict[str, Any]:
         task = build_incident_investigation_task(
-            s.symptom, model_id="llama3.2:3b", scenario_id=s.scenario_id
+            s.symptom, model_id="claude-haiku-5-5", scenario_id=s.scenario_id
         )
         await agent_sdk.run_agent_task(task, scenario_id=s.scenario_id, budget_controller=recorder)
         return {"task_id": task.task_id}
@@ -275,7 +280,7 @@ async def _run_one(
 
     async def investigate(s: GoldenScenario) -> dict[str, Any]:
         task = build_incident_investigation_task(
-            s.symptom, model_id="llama3.2:3b", scenario_id=s.scenario_id
+            s.symptom, model_id="claude-haiku-5-5", scenario_id=s.scenario_id
         )
         result = await agent_sdk.run_agent_task(
             task, scenario_id=s.scenario_id, budget_controller=policy

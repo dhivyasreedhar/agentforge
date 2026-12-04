@@ -9,10 +9,28 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import BaseModel
+
 from agentforge.core.models import ToolDefinition, ToolPermission
 from agentforge.memory.episodic import EpisodicMemory
 from agentforge.tools.adapters.python_function import build_python_function_tool
 from agentforge.tools.registry import ToolHandler
+
+
+class SimilarIncident(BaseModel):
+    task_id: str
+    summary: str
+    status: Any = None
+    goal: Any = None
+    created_at: str
+
+
+class RetrieveSimilarIncidentsOutput(BaseModel):
+    """Real top-level shape of `retrieve_similar_incidents`'s output, declared so
+    the planner can build a correct `$ref` path into it instead of guessing.
+    """
+
+    incidents: list[SimilarIncident]
 
 
 def build_retrieve_similar_incidents_tool(
@@ -38,6 +56,7 @@ def build_retrieve_similar_incidents_tool(
         name="retrieve_similar_incidents",
         description="Find past investigations whose goal was similar to this one.",
         permission=ToolPermission(level="read_only"),
+        output_model=RetrieveSimilarIncidentsOutput,
         timeout_seconds=15.0,
         tags=["otel_demo", "memory", "incidents"],
     )

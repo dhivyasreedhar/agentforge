@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import BaseModel
+
 from agentforge.core.config import Settings
 from agentforge.core.models import ToolDefinition, ToolPermission
 from agentforge.core.protocols import Retriever
@@ -16,6 +18,14 @@ from agentforge.ingestion.embedding.qdrant_schema import get_async_qdrant_client
 from agentforge.retrieval.factory import RetrievalStack, build_retrieval_stack
 from agentforge.tools.adapters.python_function import build_python_function_tool
 from agentforge.tools.registry import ToolHandler
+
+
+class KnowledgeRetrievalOutput(BaseModel):
+    """Real top-level shape of `knowledge_retrieval`'s output, declared so the
+    planner can build a correct `$ref` path into it instead of guessing.
+    """
+
+    results: list[dict[str, Any]]
 
 
 def build_knowledge_retrieval_tool(settings: Settings) -> tuple[ToolDefinition, ToolHandler]:
@@ -55,6 +65,7 @@ def build_knowledge_retrieval_tool(settings: Settings) -> tuple[ToolDefinition, 
         name="knowledge_retrieval",
         description="Hybrid dense+sparse retrieval over AgentForge's ingested knowledge base.",
         permission=ToolPermission(level="read_only"),
+        output_model=KnowledgeRetrievalOutput,
         timeout_seconds=30.0,
         tags=["retrieval", "knowledge"],
     )

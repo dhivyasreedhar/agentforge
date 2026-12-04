@@ -108,8 +108,14 @@ def build_incident_investigation_task(
         if scenario_id
         else ""
     )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     goal = (
         f"Investigate this symptom in the OTel Demo: {symptom}\n{scenario_note}\n"
+        f"The current time is {now}. query_metrics/get_trace need real RFC3339 or "
+        "Unix-seconds timestamps, not relative strings or placeholders — compute "
+        "them from the current time above (e.g. 15 minutes earlier for a recent "
+        "window), or omit start/end entirely for an instant query if you don't "
+        "need a range.\n"
         "Use query_metrics, search_traces/get_trace, query_logs, get_service_health, "
         "and get_service_dependencies to gather live telemetry evidence; use "
         "search_source_code and knowledge_retrieval for documentation/source context; "
